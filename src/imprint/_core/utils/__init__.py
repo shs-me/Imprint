@@ -1,4 +1,4 @@
-from imprint._core.utils.base import FPArray, IndexGenerator, TradesArray
+from imprint._core.utils.base import IndexGenerator, TradesArray
 from imprint._core.utils.base_adapters import (
     BalanceData,
     ExchangeREST,
@@ -17,7 +17,6 @@ __all__ = [
     "BaseREST",
     "DumpException",
     "ExchangeREST",
-    "FPArray",
     "IndexGenerator",
     "OrderData",
     "OrderEncoder",

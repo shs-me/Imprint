@@ -130,8 +130,12 @@ class JitFootprintUpdate:
         if bwo >= _.headers.shape[0]:
             return 0
         if (
-            bt & c.BT_Time and (timestamp - _.headers[bwo, c.BH_OpenTime]) > btt
-        ) or (bt & c.BT_Tick and (_.headers[bwo, c.BH_CountTrade] + 1) > btt):
+            bt & c.BT_Time
+            and (
+                (open_time := _.headers[bwo, c.BH_OpenTime])
+                and ((timestamp - open_time) >= btt)
+            )
+        ) or (bt & c.BT_Tick and (_.headers[bwo, c.BH_CountTrade] + 1) >= btt):
             _.closed_bar[0] = bar
             new_bar: int = bar + 1
             if new_bar >= _.bar_count[0]:

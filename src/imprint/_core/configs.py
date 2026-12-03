@@ -119,6 +119,9 @@ class RiskManagement(Configuration):
     sl_dev: Percent = field(default_factory=lambda: Percent(5))
     pass_signal_time: int = 60_000
     expiration_signal_time: int = 1_000
+    equity_agg_time: TimeBar = field(
+        default_factory=lambda: TimeBar(days=0, hours=0, minutes=5, seconds=0)
+    )
 
 
 @final
@@ -218,3 +221,6 @@ class RiskManagementBatch(ValidatedStruct):
     sl_dev: list[Percent] = field(default_factory=lambda: [Percent(5.0)])
     pass_signal_time: list[int] = field(default_factory=lambda: [50_000])
     expiration_signal_time: list[int] = field(default_factory=lambda: [1000])
+    equity_agg_time: list[TimeBar] = field(
+        default_factory=lambda: [TimeBar(days=0, hours=0, minutes=5, seconds=0)]
+    )

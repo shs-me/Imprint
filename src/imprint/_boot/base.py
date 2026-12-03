@@ -15,7 +15,7 @@ import imprint._core.configs as cfg
 from imprint._core.footprint import StrategyEngine
 from imprint._core.ipc.memory_layouts import MemoryLayout
 from imprint._core.pipeline.executing import ExecutionEngine
-from imprint._core.settings import BarType, KwgsKeys
+from imprint._core.settings import BarType, KwgsKeys, TimeBar
 from imprint._core.utils.exc_dumper import error_handler
 
 T = TypeVar("T")
@@ -211,7 +211,7 @@ class Base(ABC):
         if isinstance(_, cfg.RiskManagement):
             self._risk_managements.append(_)
         else:
-            for eq, mkb, msb, tp, sl, st, at in zip_longest(
+            for eq, mkb, msb, tp, sl, st, at, eat in zip_longest(
                 _.entry_qty,
                 _.max_lock_balance,
                 _.max_loss_balance,
@@ -219,6 +219,7 @@ class Base(ABC):
                 _.sl_dev,
                 _.expiration_signal_time,
                 _.pass_signal_time,
+                _.equity_agg_time,
                 fillvalue=None,
             ):
                 rm: cfg.RiskManagement = (
@@ -242,6 +243,8 @@ class Base(ABC):
                     rm.expiration_signal_time = st
                 if isinstance(at, int):
                     rm.pass_signal_time = at
+                if isinstance(eat, TimeBar):
+                    rm.equity_agg_time = eat
 
     @abstractmethod
     def _post_init(self) -> None:

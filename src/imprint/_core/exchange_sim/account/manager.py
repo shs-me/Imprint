@@ -57,8 +57,8 @@ class Manager(Position, ABC):
         cfgAC = self.manager.cfgAccount
         self.latency[0] = cfgAC.latency_ms
 
-        cfgFP = self.manager.cfgFootprint
-        self.timeframe[0] = int(cfgFP.timeframe)
+        cfgRM = self.manager.cfgRiskManagement
+        self.timeframe[0] = cfgRM.equity_agg_time.tf_ms
 
         cfgSetup = self.manager.cfgSetup
         start_dt: datetime = datetime.fromisoformat(

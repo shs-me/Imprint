@@ -180,14 +180,14 @@ class Account(Base, ABC):
 
         cfgCoin = self.manager.cfgCoin
         cfgSetup = self.manager.cfgSetup
-        cfgFP = self.manager.cfgFootprint
+        cfgRM = self.manager.cfgRiskManagement
         run_meta: RunData = {
             "id": idx,
             "symbol": cfgCoin.symbol,
             "start_date": cfgSetup.backtest_start_date,
             "end_date": cfgSetup.backtest_end_date,
-            "timeframe": cfgFP.timeframe,
-            "timeframe_name": cfgFP.timeframe.name,
+            "timeframe": cfgRM.equity_agg_time.tf_ms,
+            "timeframe_name": cfgRM.equity_agg_time.tf,
             "leverage": self.leverage[0],
             "price_mult": self.price_mult[0],
             "qty_mult": self.qty_mult[0],

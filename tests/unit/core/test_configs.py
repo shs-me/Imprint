@@ -2,7 +2,6 @@ import pytest
 from msgspec import ValidationError
 
 import imprint._core.configs as cfg
-from imprint._core.settings import Timeframe
 
 
 def test_validated_struct() -> None:
@@ -66,23 +65,4 @@ def test_coin_precisions_and_multipliers(
     )
     assert coin.qty_mult == 10**exp_qty_prec, (
         f"Expected qty_mult {10**exp_qty_prec}, got {coin.qty_mult}"
-    )
-
-
-def test_footprint_bar_count_and_columns() -> None:
-    """Verify Footprint bar count and panel column calculations."""
-    fp = cfg.Footprint(timeframe=Timeframe.H1, chart_range=1)
-
-    exp_bar_count: int = 24
-    exp_fp_cols: int = 48
-    exp_fp_panel_cols: int = 50
-
-    assert fp.bar_count == exp_bar_count, (
-        f"Expected bar_count {exp_bar_count}, got {fp.bar_count}"
-    )
-    assert fp.fp_cols == exp_fp_cols, (
-        f"Expected fp_cols {exp_fp_cols}, got {fp.fp_cols}"
-    )
-    assert fp.fp_panel_cols == exp_fp_panel_cols, (
-        f"Expected fp_panel_cols {exp_fp_panel_cols}, got {fp.fp_panel_cols}"
     )

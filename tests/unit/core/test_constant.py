@@ -8,7 +8,6 @@ PREFIX_MAP = {
     "EH_": stg.EquityHeaders,
     "TP_": stg.TradeParam,
     "OF_": stg.OrderFlag,
-    "RIF_": stg.ReInitFlag,
 }
 
 

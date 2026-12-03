@@ -34,9 +34,6 @@ class Node(Base):
             | scs.HAVE_LOG
             | scs.BIG_LOG_SIZE
             | scs.RING_BUFFER_LOG_STREAM_OVERFLOW
-            | scs.FP_RE_INIT
-            | scs.FP_IDX_FILLED
-            | scs.FP_IDY_FILLED
             | scs.ANALYSIS_LAG_MORE_SAFE_LAG
         ),
         init=False,
