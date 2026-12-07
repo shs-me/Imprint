@@ -51,10 +51,9 @@ from imprint._core.configs import Percent as pct
 from imprint._core.footprint import StrategyEngine
 from imprint._core.pipeline.executing import ExecutionEngine
 from imprint._core.settings import BarBuilder as _BarBuilder
+from imprint._core.shared_objects import Balance, GetOrder
 from imprint._core.utils import (
-    BalanceData,
     ExchangeREST,
-    OrderData,
     OrderEncoder,
     TradesArray,
     TradesDecoder,
@@ -63,10 +62,10 @@ from imprint._core.utils import (
 )
 
 __all__ = [
-    "BalanceData",
+    "Balance",
     "ExchangeREST",
     "ExecutionEngine",
-    "OrderData",
+    "GetOrder",
     "OrderEncoder",
     "StrategyEngine",
     "TradesArray",

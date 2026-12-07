@@ -2,6 +2,8 @@ import time
 from dataclasses import dataclass, field
 from typing import override
 
+from loguru import logger
+
 import imprint._core.constant as c
 from imprint._core.exchange_sim import ExchangeSim
 from imprint._core.pipeline.executing.base import Base
@@ -121,7 +123,7 @@ class Backtest(Base):
             self._check_user_data_buf()
 
         _.final_action()
-        self.manager.set_log(
+        logger.info(
             f"Balance: {_.nBalance[0] / _.scale_mult[0]} \n"
             + f"Locked Balance: {_.lockedNbalance[0] / _.scale_mult[0]} \n"
             + f"Unrealized PNL: {_.unrealizedNpnl[0] / _.scale_mult[0]} \n"

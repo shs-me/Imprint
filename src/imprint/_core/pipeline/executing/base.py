@@ -1,14 +1,17 @@
-import importlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from queue import SimpleQueue
 from typing import final
+
+from loguru import logger
 
 import imprint._core.constant as c
 from imprint._core.account import Account
-from imprint._core.ipc import NodeManager
+from imprint._core.manager import NodeManager
 from imprint._core.pipeline.executing.strategy import ExecutionEngine
 from imprint._core.settings import PositionFSM
 from imprint._core.settings import StatusCodes as scs
+from imprint._core.shared_objects import Balance, GetOrder, Signal, shared_objs
 from imprint._core.types import ExecutionProtocol
 
 
@@ -18,6 +21,7 @@ class Base(ABC):
 
     manager: NodeManager
 
+    exec_q: SimpleQueue[Signal | Balance | GetOrder] = field(init=False)
     strategy: ExecutionProtocol = field(init=False)
     trade_read_time: memoryview = field(init=False)
     __engine_complete: memoryview = field(init=False)
@@ -29,31 +33,25 @@ class Base(ABC):
     )
 
     def __post_init__(self) -> None:
-        cfgMetrics = self.manager.mlMetrics
-        self.trade_read_time = cfgMetrics.trade_read_time.view.cast("q")
-        self.__engine_complete = cfgMetrics.engine_complete.view
-
+        self.exec_q = shared_objs.exec_q
+        self.__engine_complete = shared_objs.engine_complete
         self.account = Account(self.manager)
         self.init()
 
     def init(self) -> None:
         cfgSetup = self.manager.cfgSetup
-        c_name: str = cfgSetup.execution_class_name
+        c_name: str = cfgSetup.execution.__name__
         if not hasattr(self, "strategy") or (
             self.strategy.__class__.__name__ != c_name
         ):
-            m_name: str = cfgSetup.execution_module
-            strategy_type: type[ExecutionEngine] = getattr(
-                importlib.import_module(m_name), c_name
-            )
+            strategy_type: type[ExecutionEngine] = cfgSetup.execution
             self.strategy = strategy_type(
                 is_backtesting=cfgSetup.is_backtesting,
                 count_open_positions=self.count_open_positions,
                 account=self.account,
                 send_order=self.send_order,
-                logger=self.manager.set_log,
             )
-            self.manager.set_log(
+            logger.info(
                 f"{self.strategy.__class__.__name__} used as {ExecutionEngine.__name__}"
             )
 
@@ -96,14 +94,7 @@ class Base(ABC):
     @final
     def __complete(self) -> bool:
         """Check whether execution engine is complete and ring buffers are fully drained."""
-        u = self.manager.mlUserDataStream.ring_buf
-        s = self.manager.mlSignalStream.ring_buf
-        # - - -
-        return (
-            (self.__engine_complete[0] == 1)
-            and (s.wid_buf[0] == s.rid_buf[0])
-            and (u.wid_buf[0] == u.rid_buf[0])
-        )
+        return (self.__engine_complete[0] == 1) and self.exec_q.empty()
 
     @final
     def __final_actions(self) -> None:
@@ -115,17 +106,7 @@ class Base(ABC):
         """Execute subclass-specific actions upon pipeline completion."""
 
     @abstractmethod
-    def alarm_clock(
-        self,
-        WB_1: memoryview,
-        RB_1: memoryview,
-        WB_2: memoryview,
-        RB_2: memoryview,
-    ) -> None:
-        """Handle timeout or periodic alarm events using ring buffer pointers.
-
-        WB/RB_1: SignalStream pointers
-        WB/RB_2: UserDataStream pointers"""
+    def alarm_clock(self) -> None: ...
 
     @final
     def __check_signal_buf(
@@ -163,16 +144,16 @@ class Base(ABC):
                     )
 
                 else:
-                    self.manager.set_proc_sc(
-                        code=scs.QTY_LESS_LIMIT, wait_main_task=True
+                    logger.warning(
+                        "EXECUTING | Nominal quantity <= minimal order size"
                     )
+                    self.manager.close_core()
             else:
                 pass
         else:
             self.post_final_action()
-            self.manager.set_proc_sc(
-                code=scs.LOSS_MORE_LIMIT, wait_main_task=True
-            )
+            logger.warning("EXECUTING | Balance >= max loss limit")
+            self.manager.close_core()
 
     @abstractmethod
     def pre_execute_signal_action(self, time_get_signal: int) -> None:

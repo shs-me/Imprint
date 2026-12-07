@@ -1,6 +1,5 @@
 import time
 from dataclasses import dataclass
-from multiprocessing.synchronize import Event, Semaphore
 from typing import override
 
 import imprint._core.constant as c
@@ -9,10 +8,7 @@ from imprint._core.pipeline.executing.base import Base
 
 @dataclass(slots=True)
 class Live(Base):
-    """Executes live trading pipeline steps with multiprocessing synchronization."""
-
-    execution_event: Event
-    wss_sem: Semaphore
+    """Executes live trading pipeline steps with threading synchronization."""
 
     @override
     def alarm_clock(

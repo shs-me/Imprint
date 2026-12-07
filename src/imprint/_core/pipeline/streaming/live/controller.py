@@ -1,14 +1,14 @@
 import asyncio
-import importlib
 from asyncio import Task
 from dataclasses import dataclass, field
-from multiprocessing.synchronize import Event, Semaphore
 from typing import final
 
-from imprint._core.ipc.manager import NodeManager
-from imprint._core.pipeline.streaming.live.market_data import MarketData
-from imprint._core.pipeline.streaming.live.order import Order
-from imprint._core.pipeline.streaming.live.user_data import UserData
+from loguru import logger
+
+from imprint._core.manager import NodeManager
+from imprint._core.pipeline.streaming.live.market_data import MarketDataStream
+from imprint._core.pipeline.streaming.live.order import OrderStream
+from imprint._core.pipeline.streaming.live.user_data import UserDataStream
 from imprint._core.settings import StatusCodes as scs
 from imprint._core.utils.base_adapters import ExchangeREST
 
@@ -25,12 +25,6 @@ class Controller:
     ----------
     manager : NodeManager
         Process-level node manager coordinating inter-process communication and state.
-    engine_event : Event
-        Multiprocessing event signaling engine state transitions to market data stream.
-    execution_event : Event
-        Multiprocessing event signaling execution readiness to user data stream.
-    wss_sem : Semaphore
-        Multiprocessing semaphore controlling WebSocket send rate or concurrency.
 
     Attributes
     ----------
@@ -45,44 +39,28 @@ class Controller:
     """
 
     manager: NodeManager
-    engine_event: Event
-    execution_event: Event
-    wss_sem: Semaphore
 
-    market_data_stream: MarketData = field(init=False)
-    user_data_stream: UserData = field(init=False)
-    order_stream: Order = field(init=False)
+    market_data_stream: MarketDataStream = field(init=False)
+    user_data_stream: UserDataStream = field(init=False)
+    order_stream: OrderStream = field(init=False)
 
     rest: ExchangeREST = field(init=False)
 
     def __post_init__(self) -> None:
         """Initialize streaming modules, REST client, and configuration bindings."""
-        m_name: str = self.manager.cfgSetup.exchange_rest_module
-        c_name: str = self.manager.cfgSetup.exchange_rest_class_name
-        rest_type: type[ExchangeREST] = getattr(
-            importlib.import_module(m_name), c_name
-        )
-        self.manager.set_log(
-            f"{rest_type.__name__} used as {ExchangeREST.__name__}"
-        )
+        rest_type: type[ExchangeREST] = self.manager.cfgSetup.exchange_rest
+        logger.info(f"{rest_type.__name__} used as {ExchangeREST.__name__}")
 
         cfgConnector = self.manager.cfgConnector
-        self.rest = rest_type(
-            logger=self.manager.set_log,
-            symbol=self.manager.cfgCoin.symbol,
-        )
+        self.rest = rest_type(symbol=self.manager.cfgCoin.symbol)
         self.rest.base_url = cfgConnector.base_rest_url
 
         uri = cfgConnector.market_data_stream_url
-        self.market_data_stream = MarketData(
-            self.manager, self.rest, uri, self.engine_event
-        )
+        self.market_data_stream = MarketDataStream(self.manager, self.rest, uri)
         uri = cfgConnector.user_data_stream_url
-        self.user_data_stream = UserData(
-            self.manager, self.rest, uri, self.execution_event
-        )
+        self.user_data_stream = UserDataStream(self.manager, self.rest, uri)
         uri = cfgConnector.order_stream_url
-        self.order_stream = Order(self.manager, self.rest, uri, self.wss_sem)
+        self.order_stream = OrderStream(self.manager, self.rest, uri)
 
     async def run_supervisor(self, streams: list[Task[None]]) -> None:
         """Monitor active stream tasks and process control exit or completion signals.

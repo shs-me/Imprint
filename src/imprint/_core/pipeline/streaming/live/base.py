@@ -4,12 +4,13 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import final
 
+from loguru import logger
 from msgspec import MsgspecError
 from websockets import ClientConnection
 from websockets import exceptions as ws_exc
 from websockets.asyncio.client import connect
 
-from imprint._core.ipc import NodeManager
+from imprint._core.manager import NodeManager
 from imprint._core.utils.base_adapters import ExchangeREST
 
 
@@ -60,7 +61,7 @@ class Base(ABC):
                         close_timeout=5,
                     ) as ws:
                         try:
-                            self.manager.set_log(
+                            logger.info(
                                 f"{self.stream} WS Connected to {self.url}"
                             )
                             await self.on_connection(ws)
@@ -68,68 +69,62 @@ class Base(ABC):
                                 await self.in_connection(ws)
 
                         except MsgspecError as e:
-                            self.manager.set_log(
-                                f"{self.stream} msgspec error: {e}."
-                            )
+                            logger.error(f"{self.stream} msgspec error: {e}.")
                             return self.manager.dump_exc()
 
                 except ws_exc.ConnectionClosedOK:
-                    self.manager.set_log(
+                    logger.error(
                         f"{self.stream} {ws_exc.ConnectionClosedOK.__name__}"
                     )
 
                 except ws_exc.ConnectionClosedError as e:
                     exc_counter[ws_exc.ConnectionClosedError.__name__] += 1
-                    self.manager.set_log(
+                    logger.error(
                         f"{self.stream} WS Connection closed with error: {e}. Reconnecting..."
                     )
 
                 except TimeoutError:
                     exc_counter[TimeoutError.__name__] += 1
-                    self.manager.set_log(
+                    logger.error(
                         f"{self.stream} WS Ping timeout (no heartbeat from server). Reconnecting..."
                     )
 
                 except ws_exc.ProtocolError as e:
                     exc_counter[ws_exc.ProtocolError.__name__] += 1
-                    self.manager.set_log(
+                    logger.error(
                         f"{self.stream} WS Protocol error: {e}. Reconnecting..."
                     )
 
                 except ws_exc.PayloadTooBig as e:
                     exc_counter[ws_exc.PayloadTooBig.__name__] += 1
-                    self.manager.set_log(
+                    logger.error(
                         f"{self.stream} WS Payload too big: {e}. Reconnecting..."
                     )
 
                 except ws_exc.InvalidState as e:
                     exc_counter[ws_exc.InvalidState.__name__] += 1
-                    self.manager.set_log(
+                    logger.error(
                         f"{self.stream} WS Invalid state: {e}. Reconnecting..."
                     )
 
         except (ws_exc.InvalidURI, ws_exc.InvalidProxy) as e:
-            self.manager.set_log(f"{self.stream} Fatal WS Config Error: {e}")
+            logger.error(f"{self.stream} Fatal WS Config Error: {e}")
             self.manager.dump_exc(True)
 
         except ws_exc.InvalidHandshake as e:
-            self.manager.set_log(
-                f"{self.stream} Fatal WS Handshake Rejected: {e}"
-            )
+            logger.error(f"{self.stream} Fatal WS Handshake Rejected: {e}")
             self.manager.dump_exc(True)
 
         except ws_exc.ConcurrencyError as e:
-            self.manager.set_log(
-                f"{self.stream} Fatal WS Concurrency error: {e}"
-            )
-            self.manager.dump_exc(True)
+            logger.error(f"{self.stream} Fatal WS Concurrency error: {e}")
+            logger.error(True)
 
         except OSError as e:
-            self.manager.set_log(f"{self.stream} WS Network error: {e}.")
+            logger.error(f"{self.stream} WS Network error: {e}.")
             self.manager.dump_exc(True)
 
         except asyncio.CancelledError:
-            self.manager.set_log(f"{self.stream} WS stream cancelled.")
+            logger.error(f"{self.stream} WS stream cancelled.")
 
     @abstractmethod
     async def on_pre_connect(self) -> None:

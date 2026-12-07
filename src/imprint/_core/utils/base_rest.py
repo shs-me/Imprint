@@ -4,14 +4,11 @@ from abc import ABC
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any, Self, TypeVar, final, overload
 
 import httpx
 import msgspec
-
-from imprint._core.settings import LogLevel
-from imprint._core.types import LoggerProtocol, SetLogMethodSignature
+from loguru import logger
 
 # Generic type for msgspec decoding target
 T = TypeVar("T")
@@ -53,8 +50,6 @@ class RestDecodeError(RestError):
 class BaseREST(ABC):
     """Base synchronous and asynchronous REST client utilizing httpx and msgspec."""
 
-    logger: LoggerProtocol | SetLogMethodSignature
-
     base_url: str = field(init=False)
     headers: dict[str, str] = field(
         default_factory=lambda: {"User-Agent": "Imprint/0.1.0"}, init=False
@@ -77,18 +72,6 @@ class BaseREST(ABC):
     __units: list[str] = field(
         default_factory=lambda: ["B", "KB", "MB", "GB", "TB"], init=False
     )
-
-    @final
-    def log(self, msg: str, level: LogLevel = LogLevel.INFO) -> None:
-        """Emit a log message via the configured logger or callback function."""
-        if callable(self.logger):
-            self.logger(msg, level)
-        else:
-            self.logger.bind(
-                time=datetime.now(tz=UTC).strftime("%H:%M:%S.%f"),
-                level=level.name,
-                proc_name="MAIN",
-            ).info(msg)
 
     @final
     def format_bytes(self, size: float) -> str:
@@ -261,9 +244,8 @@ class BaseREST(ABC):
             return msgspec.json.decode(raw_content)
 
         except (msgspec.DecodeError, msgspec.ValidationError) as exc:
-            self.log(
-                f"Failed to decode response with msgspec: {exc} | Raw body: {raw_content[:200]!r}",
-                level=LogLevel.ERROR,
+            logger.error(
+                f"Failed to decode response with msgspec: {exc} | Raw body: {raw_content[:200]!r}"
             )
             raise RestDecodeError(f"msgspec decode error: {exc}") from exc
 
@@ -291,19 +273,17 @@ class BaseREST(ABC):
             yield
         except httpx.TimeoutException as exc:
             msg: str = f"{mode} Timeout [{method_upper} {endpoint}]: {exc}"
-            self.log(msg, LogLevel.WARNING)
+            logger.warning(msg)
             raise RestTimeoutError(msg) from exc
 
         except httpx.ConnectError as exc:
             msg = f"{mode} Connection Failed [{method_upper} {endpoint}]: {exc}"
-            self.log(msg, LogLevel.ERROR)
+            logger.error(msg)
             raise RestConnectionError(msg) from exc
 
         except httpx.HTTPStatusError as exc:
             msg = f"HTTP Error [{exc.response.status_code} on {method_upper} {endpoint}]"
-            self.log(
-                f"{msg} | Body: {exc.response.content[:300]!r}", LogLevel.ERROR
-            )
+            logger.error(f"{msg} | Body: {exc.response.content[:300]!r}")
             raise RestResponseError(
                 status_code=exc.response.status_code,
                 message=str(exc),
@@ -313,7 +293,7 @@ class BaseREST(ABC):
 
         except httpx.RequestError as exc:
             msg = f"{mode} Request Error [{method_upper} {endpoint}]: {exc}"
-            self.log(msg, LogLevel.ERROR)
+            logger.error(msg)
             raise RestConnectionError(msg) from exc
 
     @overload

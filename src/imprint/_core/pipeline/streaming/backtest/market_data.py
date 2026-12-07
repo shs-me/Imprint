@@ -6,12 +6,13 @@ from datetime import date
 from typing import final
 
 import numpy as np
+from loguru import logger
 from numpy import int64
 from numpy.lib.npyio import NpzFile
 from numpy.typing import NDArray
 
 from imprint._core.constant import TRADES_DATA_PATH
-from imprint._core.ipc import NodeManager
+from imprint._core.manager import NodeManager
 from imprint._core.settings import StatusCodes as scs
 
 
@@ -79,6 +80,7 @@ class MarketDataStream:
 
             if self.read_row >= self.max_data_row:
                 if self.complete():
+                    logger.success("STREAMING | Trades data, prepared")
                     self.manager.set_proc_sc(
                         code=scs.DATA_PREPARED, wait_main_task=True
                     )

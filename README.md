@@ -2,11 +2,10 @@
 
 # Imprint
 
-**Multiprocess engine for algorithmic footprint (order-flow) strategies: backtesting & live execution**
+**Engine for algorithmic footprint (order-flow) strategies: backtesting & live execution**
 
-[![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.14t](https://img.shields.io/badge/python-3.14t-blue.svg)](https://www.python.org/downloads/)
 [![CI](https://github.com/shs-me/Imprint/actions/workflows/ci.yml/badge.svg)](https://github.com/shs-me/Imprint/actions/workflows/ci.yml)
-[![Basedpyright: strict](https://img.shields.io/badge/basedpyright-strict-blueviolet)](https://github.com/DetachHead/basedpyright)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
 [![Status: alpha](https://img.shields.io/badge/status-0.2.0--alpha-orange.svg)](#status--known-limitations)
@@ -28,10 +27,10 @@ Its purpose is straightforward:
 
 ## Technical Design & Decisions
 
-### 1. Multiprocessing & Shared Memory
+### 1. threading & Shared Memory
 Processing tick-level trades, recalculating cluster matrices, and routing orders concurrently in a single Python thread creates latency and missed events due to the GIL.
 
-Imprint runs **three dedicated OS processes** linked via pre-allocated shared memory ring buffers (`multiprocessing.shared_memory`):
+Imprint runs **three dedicated OS processes** linked via pre-allocated shared memory ring buffers (`threading.shared_memory`):
 * **Streaming**: Ingests historical aggregated trade files (`.npz`) or connects to exchange WebSockets.
 * **Engine**: Builds footprint clusters, calculates indicators (VWAP, CVD, POC, Value Area), and runs the strategy loop.
 * **Executing**: Evaluates orders against a tick-by-tick matching simulator (`exchange_sim`) in backtest or routes them via exchange WebSocket APIs in live.
@@ -48,7 +47,7 @@ Instead of scanning the entire price-time grid on every trade, the engine tracks
 
 ## Installation
 
-Requires **Python 3.13** (`>=3.13,<3.14`).
+Requires **Python 3.14** (`>=3.14,<3.15`).
 
 ```bash
 git clone https://github.com/shs-me/Imprint.git
@@ -104,7 +103,7 @@ bt.strategy(algorithm=[IntraDay], execution=[HedgeExecution])
 
 bt.build()
 
-bt.engine.run_core()  # Runs the multiprocessing pipeline and saves .npy dumps
+bt.engine.run_core()  # Runs the threading pipeline and saves .npy dumps
 bt.engine.run_vis()   # Launches the Streamlit performance dashboard
 ```
 

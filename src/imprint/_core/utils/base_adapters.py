@@ -11,6 +11,7 @@ from io import BytesIO
 from typing import Literal, TypeVar, final, get_args, get_origin
 
 import numpy as np
+from loguru import logger
 from msgspec import DecodeError
 from msgspec.json import Decoder, Encoder
 from numpy import int64
@@ -18,6 +19,7 @@ from numpy.typing import NDArray
 from websockets import ClientConnection
 
 import imprint._core.constant as c
+from imprint._core.shared_objects import Balance, GetOrder
 from imprint._core.utils.base import TradesArray
 from imprint._core.utils.base_rest import BaseREST
 
@@ -92,7 +94,7 @@ class TradesLoader(BaseREST, ABC):
             err_counter = 0
 
         if downloaded_days:
-            self.log(f"Downloaded days: {downloaded_days}")
+            logger.info(f"Downloaded days: {downloaded_days}")
 
     def init_session(self) -> None:
         self.start_date = date.fromisoformat(self.start_date_str)
@@ -135,7 +137,7 @@ class TradesLoader(BaseREST, ABC):
         else:
             self.data_path = f"{self.data_dir}/{self.symbol}.npz"
             kwd: dict[str, NDArray[int64]] = {self.date_str: trades}
-            np.savez(self.data_path, **kwd)  # pyright: ignore[reportArgumentType]
+            np.savez(self.data_path, **kwd)  # ty: ignore[invalid-argument-type]
 
         self.data_manifest = self.date_str
 
@@ -423,58 +425,6 @@ class TradesDecoder[T](ABC):
         """
 
 
-@final
-@dataclass(slots=True)
-class OrderData:
-    """Store raw fields associated with an order event.
-
-    Attributes
-    ----------
-    timestamp : int
-        Event epoch timestamp in milliseconds.
-    order_param : int
-        Order parameter bitmask or status code.
-    order_id : int
-        Exchange-assigned unique order identifier.
-    client_order_id : int
-        Client-assigned unique order identifier.
-    nPrice : int
-        Scaled integer price value.
-    nQty : int
-        Scaled integer quantity value.
-    nCommission : int
-        Scaled integer commission fee amount.
-    """
-
-    timestamp: int = 0
-    order_param: int = 0
-    order_id: int = 0
-    client_order_id: int = 0
-    nPrice: int = 0
-    nQty: int = 0
-    nCommission: int = 0
-
-
-@final
-@dataclass(slots=True)
-class BalanceData:
-    """Store raw fields associated with an account balance update event.
-
-    Attributes
-    ----------
-    nBalance : int
-        Scaled total account balance amount.
-    lockedNbalance : int
-        Scaled locked balance amount in orders.
-    availableNbalance : int
-        Scaled available balance amount for trading.
-    """
-
-    nBalance: int = 0
-    lockedNbalance: int = 0
-    availableNbalance: int = 0
-
-
 @dataclass(slots=True)
 class UserStreamDecoder[T_REST, T_DECODER](ABC):
     """Provide an abstract base interface for WebSocket user stream decoders.
@@ -521,12 +471,6 @@ class UserStreamDecoder[T_REST, T_DECODER](ABC):
     scale_mult: int
 
     decoder: Decoder[T_DECODER] = field(init=False)
-    order_data: OrderData = field(
-        default_factory=lambda: OrderData(), init=False
-    )
-    balance_data: BalanceData = field(
-        default_factory=lambda: BalanceData(), init=False
-    )
 
     @final
     def __post_init__(self) -> None:
@@ -560,7 +504,7 @@ class UserStreamDecoder[T_REST, T_DECODER](ABC):
     @abstractmethod
     def decode(
         self, raw_data: bytes | memoryview
-    ) -> Iterator[OrderData | BalanceData]:
+    ) -> Iterator[GetOrder | Balance]:
         """Decode raw binary message buffer into order or balance data structures.
 
         Parameters

@@ -1,14 +1,14 @@
-import importlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from multiprocessing.synchronize import Event
+from queue import SimpleQueue
+from threading import Event
 from typing import final, override
 
 import numpy as np
+from loguru import logger
 from numpy.typing import NDArray
 
 from imprint._core.footprint import SyncWithExecution
-from imprint._core.ipc.memory_layouts import RingBuf
 from imprint._core.pipeline.engine.base import Base
 from imprint._core.settings import StatusCodes as scs
 from imprint._core.utils import TradesDecoder
@@ -17,7 +17,7 @@ from imprint._core.utils import TradesDecoder
 @final
 @dataclass(slots=True)
 class SyncViaEvent(SyncWithExecution):  # pyright: ignore[reportUninitializedInstanceVariable]
-    """Synchronization mechanism via multiprocessing Event for live execution."""
+    """Synchronization mechanism via threading Event for live execution."""
 
     execution_event: Event
 
@@ -30,13 +30,13 @@ class SyncViaEvent(SyncWithExecution):  # pyright: ignore[reportUninitializedIns
 
 @final
 @dataclass(slots=True)
-class Live(Base):  # pyright: ignore[reportUninitializedInstanceVariable]
+class Live(Base):
     """Live execution engine processing real-time market data streams and handling gaps."""
 
     engine_event: Event
 
     decoder: TradesDecoder[None] = field(init=False)
-    gap_stream: RingBuf = field(init=False)
+    trades_q: SimpleQueue[bytes] = field(init=False)
     have_gap: memoryview = field(init=False)
     gap_first_id: memoryview = field(init=False)
     gap_last_id: memoryview = field(init=False)
@@ -53,48 +53,34 @@ class Live(Base):  # pyright: ignore[reportUninitializedInstanceVariable]
 
     @override
     def __post_init__(self) -> None:
-        Base.__post_init__(self)
+        super().__post_init__()
 
-        m_name: str = self.manager.cfgSetup.agg_trades_decoder_module
-        c_name: str = self.manager.cfgSetup.agg_trades_decoder_class_name
-        decoder_type: type[TradesDecoder[None]] = getattr(
-            importlib.import_module(m_name), c_name
+        decoder_type: type[TradesDecoder[None]] = (
+            self.manager.cfgSetup.agg_trades_decoder
         )
-        self.manager.set_log(
-            f"{decoder_type.__name__} used as {TradesDecoder.__name__}"
-        )
+        logger.info(f"{decoder_type.__name__} used as {TradesDecoder.__name__}")
         self.decoder = decoder_type()
 
-        mdgs = self.manager.mlMarketDataGapStream
-        self.gap_stream = mdgs.ring_buf
-        self.have_gap = mdgs.have_gap.view
-        self.gap_first_id = mdgs.gap_first_id.view.cast("q")
-        self.gap_last_id = mdgs.gap_last_id.view.cast("q")
+        sho = self.manager.shared_objs
+        self.trades_q = sho.trades_q
+        self.have_gap = sho.have_gap
+        self.gap_first_id = sho.gap_first_id
+        self.gap_last_id = sho.gap_last_id
 
         self.mask = self.at_max_row - 1
         self.filled = np.zeros(self.at_max_row, dtype=np.bool_)
         self.engine.save_trade_time = True
 
     @override
-    def alarm_clock(self) -> None:
-        """Check gap stream, request missing data gaps, and wait for engine event signal."""
-        self.check_gap_stream()
-        self.gap_request()
-        self.engine_event.wait(0.1)
+    def set_trade_data(self) -> None:
+        try:
+            raw_trades = self.trades_q.get_nowait()
+        except Exception:
+            return
 
-    @override
-    def set_trade_data(self, raw_data: memoryview) -> None:
-        """Decode raw trade data, process trade sequence, and check gap streams."""
-        self.check_gap_stream()
-        trades = self.decoder.decode(raw_data[:])
+        trades = self.decoder.decode(raw_trades)
         self.processing_trades(trades)
         self.gap_request()
-
-    def check_gap_stream(self) -> None:
-        """Poll and process trade records from the market data gap stream buffer."""
-        while self.gap_stream.wid_buf[0] != self.gap_stream.rid_buf[0]:
-            trades = self.decoder.decode(self.gap_stream.get_data())
-            self.processing_trades(trades)
 
     def gap_request(self) -> None:
         """Initiate a data gap request if unindexed trade gaps are identified."""
@@ -132,6 +118,7 @@ class Live(Base):  # pyright: ignore[reportUninitializedInstanceVariable]
                 continue
 
             if (a - self.head_id) >= self.at_max_row:
+                logger.warning("ENGINE | Big Gap, gap > buffer capacity")
                 return self.manager.set_proc_sc(
                     scs.BIG_GAP, wait_main_task=True
                 )
@@ -142,10 +129,10 @@ class Live(Base):  # pyright: ignore[reportUninitializedInstanceVariable]
                 self.mid_id = a
 
             row = a & mask
-            self.agg_trades[row, 0] = round(p * con.price_mult[0])
-            self.agg_trades[row, 1] = round(q * con.qty_mult[0])
-            self.agg_trades[row, 2] = t
-            self.agg_trades[row, 3] = m
+            self.trades[row, 0] = round(p * con.price_mult[0])
+            self.trades[row, 1] = round(q * con.qty_mult[0])
+            self.trades[row, 2] = t
+            self.trades[row, 3] = m
             self.filled[row] = True
 
             while (

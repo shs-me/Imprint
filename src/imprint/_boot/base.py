@@ -13,9 +13,8 @@ from loguru import logger
 
 import imprint._core.configs as cfg
 from imprint._core.footprint import StrategyEngine
-from imprint._core.ipc.memory_layouts import MemoryLayout
 from imprint._core.pipeline.executing import ExecutionEngine
-from imprint._core.settings import BarType, KwgsKeys, TimeBar
+from imprint._core.settings import BarType, TimeBar
 from imprint._core.utils.exc_dumper import error_handler
 
 T = TypeVar("T")
@@ -56,12 +55,8 @@ class Base(ABC):
         Compiled sequence of risk management configurations.
     _other_configs : list[Sequence[Configuration]]
         Additional auxiliary configuration sequences.
-    _segments : list[MemoryLayout]
-        Shared memory IPC segment descriptors.
     _configs : list[list[Configuration]]
         Aggregated configuration matrices grouped per engine instance.
-    _kwargs : dict[str, list[list[Configuration]] | MemoryLayout]
-        Keyword arguments payload passed to the core execution process.
     _init_complete : bool
         Flag indicating whether initialization completed successfully.
     """
@@ -71,18 +66,13 @@ class Base(ABC):
     _footprint: cfg.Footprint | cfg.FootprintBatch
     _risk_management: cfg.RiskManagement | cfg.RiskManagementBatch
     _with_execution: bool
-    _pass_debug_logs: bool
 
     _setups: list[cfg.Setup] = field(init=False)
     _footprints: list[cfg.Footprint] = field(init=False)
     _risk_managements: list[cfg.RiskManagement] = field(init=False)
     _other_configs: list[Sequence[cfg.Configuration]] = field(init=False)
 
-    _memory_layouts: list[MemoryLayout] = field(init=False)
     _configs: list[list[cfg.Configuration]] = field(init=False)
-    _kwargs: dict[str, list[list[cfg.Configuration]] | MemoryLayout] = field(
-        init=False
-    )
     _init_complete: bool = field(init=False)
 
     @final
@@ -94,9 +84,7 @@ class Base(ABC):
         self._footprints = []
         self._risk_managements = []
         self._other_configs = []
-        self._memory_layouts = []
         self._configs = []
-        self._kwargs = {}
 
         try:
             self._prepare_setup_config()
@@ -118,11 +106,6 @@ class Base(ABC):
                 [config for config in configs if config is not None]
             )
 
-        self._kwargs[KwgsKeys.Configs] = self._configs
-
-        for obj in self._memory_layouts:
-            self._kwargs[obj.__class__.__name__] = obj
-
         self._init_complete = True
         logger.info("Init, completed.\n")
 
@@ -133,12 +116,9 @@ class Base(ABC):
         ):
             self._setups.append(
                 cfg.Setup(
-                    algorithm_module=self._algorithm.__module__,
-                    algorithm_class_name=self._algorithm.__name__,
-                    execution_module=self._execution.__module__,
-                    execution_class_name=self._execution.__name__,
+                    algorithm=self._algorithm,
+                    execution=self._execution,
                     with_execution=self._with_execution,
-                    pass_debug_logs=self._pass_debug_logs,
                 )
             )
         else:
@@ -154,14 +134,11 @@ class Base(ABC):
                 self._setups.append(setup)
 
                 if algo is not None:
-                    setup.algorithm_module = algo.__module__
-                    setup.algorithm_class_name = algo.__name__
+                    setup.algorithm = algo
                 if exec is not None:
-                    setup.execution_module = exec.__module__
-                    setup.execution_class_name = exec.__name__
+                    setup.execution = exec
 
                 setup.with_execution = self._with_execution
-                setup.pass_debug_logs = self._pass_debug_logs
 
     @final
     def _prepare_fp_config(self) -> None:
@@ -250,9 +227,9 @@ class Base(ABC):
     def _post_init(self) -> None:
         """Perform subclass-specific post-initialization tasks and resource allocations."""
 
-    def _to_list[T](self, obj: list[T] | T, /) -> list[T]:
+    def _to_list[T](self, obj: Sequence[T] | T, /) -> list[T]:
         """Convert a single element or sequence into a list."""
-        return list(obj) if isinstance(obj, list) else [obj]  # pyright: ignore[reportUnknownArgumentType]
+        return list(obj) if isinstance(obj, Sequence) else [obj]
 
     def _list_get[T](self, arr: list[T], index: int) -> T | None:
         """Safely retrieve an element from a list by index.
@@ -272,10 +249,10 @@ class Base(ABC):
     def run_core(self) -> None:
         """Execute the core trading engine lifecycle if initialization completed successfully."""
         if self._init_complete:
-            from imprint._core.main import run
+            from imprint._core.main import run_main
 
             logger.info("Core, started.")
-            run(**self._kwargs)
+            run_main(configs=self._configs)
             logger.info("Core, closed.\n")
 
 

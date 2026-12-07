@@ -1,52 +1,51 @@
-"""Core process launcher and lifecycle manager."""
-
-import inspect
 import os
 from dataclasses import dataclass, field
-from multiprocessing import Event, Process, Semaphore
-from multiprocessing.synchronize import Event as EventT
-from multiprocessing.synchronize import Semaphore as SemT
+from threading import Event, Lock, Semaphore, Thread
 from types import FunctionType
-from typing import Any
+from typing import Any, final
 
+from loguru import logger
+
+from imprint._core.configs import Configuration
 from imprint._core.constant import DIRS_LIST
-from imprint._core.ipc import HostManager, dispatcher
+from imprint._core.manager import HostManager, NodeManager
 from imprint._core.pipeline import run_engine, run_executing, run_streaming
-from imprint._core.settings import LogLevel, ProcsIds
-from imprint._core.types import ProcsData
+from imprint._core.settings import ThreadsIDs
+from imprint._core.types import ThreadData
+
+__all__ = ["run_main"]
 
 
+@final
 @dataclass(slots=True)
-class MainAgent:
-    """Process coordinator responsible for instantiating IPC tools and launching daemon processes."""
+class Main:
+    configs: list[list[Configuration]]
 
-    manager: HostManager
-    base_kwargs: dict[str, Any]
-    procs: dict[int, ProcsData] = field(default_factory=dict, init=False)
+    manager: HostManager = field(init=False)
+    threads: dict[int, ThreadData] = field(default_factory=dict, init=False)
 
-    wss_sem: SemT = field(default_factory=lambda: Semaphore(0), init=False)
-    engine_event: EventT = field(default_factory=lambda: Event(), init=False)
-    execution_event: EventT = field(default_factory=lambda: Event(), init=False)
+    def __post_init__(self) -> None:
+        self.manager = HostManager(
+            _status_buf=memoryview(bytearray(8 * 20)).cast("q"),
+            _sc_sem=Semaphore(),
+            _status_lock=Lock(),
+            _general_event=Event(),
+            _configs=self.configs,
+            threads=self.threads,
+        )
 
-    def run_core_engine(self) -> None:
-        """Create required output directories, spawn worker processes, and start the MainManager loop.
-
-        Initiates local filesystem structures, starts configured child processes,
-        and hands control over to the IPC host manager main loop.
-        """
-
-        self.manager.logger("Init started.", LogLevel.DEBUG)
+    def run(self) -> None:
+        logger.debug("Init started.")
         try:
             self.check_dirs()
-            if self.run_procs():
-                self.manager.logger("Init completed", LogLevel.DEBUG)
-
-                self.manager.run(procs=self.procs)
+            if self.run_workers():
+                logger.debug("Init completed")
+                self.manager.monitoring()
 
         except KeyboardInterrupt:
             pass
         finally:
-            self.manager.logger("Close the core.\n", LogLevel.INFO)
+            logger.info("Close the core.\n")
 
     def check_dirs(self) -> None:
         """Ensure required working directories (data, logs, dump) exist on local disk."""
@@ -54,101 +53,70 @@ class MainAgent:
         for dir in DIRS_LIST:
             os.makedirs(dir, exist_ok=True)
 
-    def run_procs(self) -> bool:
-        """Spawn configured worker processes and apply initial execution flags."""
+    def run_workers(self) -> bool:
+        threads_data: list[tuple[FunctionType, int]] = self.get_threads_funcs()
+        threads_funcs: list[FunctionType] = [f for f, _ in threads_data]
+        threads_ids: list[int] = [i for _, i in threads_data]
+        threads_task_ids: list[int] = [i + 10 for i in threads_ids]
 
-        procs_data: list[tuple[FunctionType, int]] = self.get_procs_funcs()
-        procs_funcs: list[FunctionType] = [f for f, _ in procs_data]
-        procs_ids: list[int] = [i for _, i in procs_data]
-        task_ids: list[int] = [i + 10 for i in procs_ids]
+        self.manager.general_event(False, threads_task_ids)
 
-        self.manager.general_event(False, task_ids)
-
-        for proc_func, proc_id, task_id in zip(
-            procs_funcs, procs_ids, task_ids
+        for thread_func, thread_id, thread_task_id in zip(
+            threads_funcs, threads_ids, threads_task_ids
         ):
-            if (
-                kwargs := self.get_kwargs_for_func(proc_func, proc_id, task_id)
-            ) is None:
-                return False
-
-            self.run_proc(proc_func, kwargs)
+            func_kwargs: dict[str, NodeManager] = {
+                "manager": NodeManager(
+                    _status_buf=memoryview(bytearray(8 * 20)).cast("q"),
+                    _sc_sem=Semaphore(),
+                    _status_lock=Lock(),
+                    _general_event=Event(),
+                    _configs=self.configs,
+                    _thread_id=thread_id,
+                    _thread_task_id=thread_task_id,
+                )
+            }
+            thread_name: str = thread_func.__name__.split("_")[1].capitalize()
+            self.spawn_thread(
+                thread_func, func_kwargs, thread_id, thread_name, thread_task_id
+            )
 
         return True
 
-    def get_procs_funcs(self) -> list[tuple[FunctionType, int]]:
-        """Retrieve the mapping of worker target functions and their corresponding process IDs."""
+    def get_threads_funcs(self) -> list[tuple[FunctionType, int]]:
+        """Retrieve the mapping of worker target functions and their corresponding thread IDs."""
         funcs: list[tuple[FunctionType, int]] = []
-        funcs.append((run_streaming, ProcsIds.streaming))
-        funcs.append((run_engine, ProcsIds.engine))
+        funcs.append((run_streaming, ThreadsIDs.streaming))
+        funcs.append((run_engine, ThreadsIDs.engine))
         if self.manager.cfgSetup.with_execution:
-            funcs.append((run_executing, ProcsIds.executing))
+            funcs.append((run_executing, ThreadsIDs.executing))
 
         return funcs
 
-    def get_kwargs_for_func(
-        self, func: FunctionType, proc_id: int, task_id: int
-    ) -> dict[str, Any] | None:
-        """Inspect target function signature and construct the keyword argument dictionary.
-
-        Returns
-        -------
-        dict[str, Any] | None
-            Constructed keyword argument mapping, or None if required arguments are missing.
-        """
-        sig: inspect.Signature = inspect.signature(func)
-        proc_name: str = func.__name__.split("_")[1].capitalize()
-        kwargs: dict[str, Any] = {}
-        for param_name in sig.parameters:
-            if hasattr(self, param_name):
-                val = getattr(self, param_name)
-                kwargs[param_name] = val
-
-            elif param_name == "kwargs":
-                kwargs["proc_id"], kwargs["task_id"] = proc_id, task_id
-
-            else:
-                self.manager.logger(
-                    f"Missing arg: [{param_name}] for [{proc_name}]",
-                    LogLevel.ERROR,
-                )
-                return None
-
-        kwargs = self.base_kwargs | kwargs
-
-        self.procs[proc_id] = {  # pyright: ignore[reportArgumentType]
-            "proc_name": proc_name,
-            "task_id": task_id,
-        }
-        return kwargs
-
-    def run_proc(self, func: FunctionType, kwargs: dict[str, Any]) -> None:
-        """Spawn a daemon multiprocessing Process for the given worker function and arguments."""
-        name: str = self.procs[kwargs["proc_id"]]["proc_name"]
-        proc: Process = Process(
-            target=func,
-            kwargs=kwargs,
-            name=name,
+    def spawn_thread(
+        self,
+        thread_func: FunctionType,
+        func_kwargs: dict[str, Any],
+        thread_id: int,
+        thread_name: str,
+        thread_task_id: int,
+    ) -> None:
+        """Spawn a daemon thread for the given worker function and arguments."""
+        thread: Thread = Thread(
+            target=thread_func,
+            kwargs=func_kwargs,
+            name=thread_name,
             daemon=True,
         )
-        proc.start()
-        self.procs[kwargs["proc_id"]]["proc"] = proc
-        self.manager.logger(
-            f"Process {name}: pid[{proc.pid}], started.", LogLevel.SUCCESS
-        )
+        thread.start()
+        self.threads[thread_id] = {
+            "id": thread_id,
+            "name": thread_name,
+            "task_id": thread_task_id,
+            "thread": thread,
+        }
+        logger.success(f"Thread <{thread_name}>, started.")
 
 
-@dispatcher(is_main=True)
-def run(**kwargs: Any) -> None:
-    """Supervisor-wrapped entry point for spawning the core multiprocessing architecture.
-
-    Parameters
-    ----------
-    **kwargs : Any
-        Arbitrary keyword arguments including the required ``manager`` HostManager instance
-        and core configuration settings.
-    """
-
-    manager: HostManager = kwargs.pop("manager")
-    state = MainAgent(manager, kwargs)
-    state.run_core_engine()
+def run_main(configs: list[list[Configuration]]) -> None:
+    state: Main = Main(configs=configs)
+    state.run()

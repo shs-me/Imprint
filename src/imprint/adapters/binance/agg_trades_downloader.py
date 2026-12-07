@@ -2,18 +2,20 @@ import os
 import shutil
 import zipfile
 from dataclasses import dataclass, field
+from typing import final, override
 
 import numpy as np
+from loguru import logger
 from numpy import int64, void
 from numpy.typing import NDArray
 
 import imprint._core.constant as c
-from imprint._core.settings import LogLevel
 from imprint._core.utils import TradesLoader
 from imprint._core.utils.base import TradesArray
 from imprint._core.utils.base_rest import RestError
 
 
+@final
 @dataclass(slots=True)
 class BinanceAggTradesLoader(TradesLoader):
     """Download historical Binance aggregated trades ZIP archives and store as compressed `.npz` arrays."""
@@ -30,11 +32,12 @@ class BinanceAggTradesLoader(TradesLoader):
         init=False,
     )
 
+    @override
     def init_session(self) -> None:
-        TradesLoader.init_session(self)
+        super().init_session()
 
         self.base_url: str = f"{c.BINANCE_UM_AGGTRADES_DAILY_URL}/{self.symbol}"
-        self.log(f"Base url: {self.base_url}")
+        logger.info(f"Base url: {self.base_url}")
 
     def prepare_trades(self) -> TradesArray | None:
         base_file: str = f"{self.data_dir}/{self.date_str}"
@@ -43,16 +46,14 @@ class BinanceAggTradesLoader(TradesLoader):
         )
         csv_path: str = f"{base_file}.csv"
         endpoint: str = f"{self.symbol}-aggTrades-{self.date_str}.zip"
-        self.log(f"Fetching historical trades: {endpoint}")
+        logger.info(f"Fetching historical trades: {endpoint}")
         endpoint = f"{self.base_url}/{endpoint}"
         try:
             zip_bytes: bytes = self.send_sync(
                 method="GET", endpoint=endpoint, response_type=bytes
             )
         except RestError as e:
-            return self.log(
-                f"Failed to download day {self.date_str}: {e}", LogLevel.ERROR
-            )
+            return logger.error(f"Failed to download day {self.date_str}: {e}")
 
         with open(zip_path, "wb") as f:
             f.write(zip_bytes)

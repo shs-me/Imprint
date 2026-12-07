@@ -1,7 +1,5 @@
-from multiprocessing import Process
-from typing import Any, Protocol, Self, TypedDict, overload
-
-from imprint._core.settings import LogLevel
+from threading import Thread
+from typing import Any, Protocol, TypedDict
 
 
 class StrategyProtocol(Protocol):
@@ -149,28 +147,6 @@ class ExecutionProtocol(Protocol):
     def reset(self) -> None: ...
 
 
-class LoggerProtocol(Protocol):
-    """Define structured logging callback interfaces with overloaded signatures."""
-
-    @overload
-    def info(__self, __message: str, *args: Any, **kwargs: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def info(__self, __message: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def success(__self, __message: str, *args: Any, **kwargs: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def success(__self, __message: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def warning(__self, __message: str, *args: Any, **kwargs: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def warning(__self, __message: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def error(__self, __message: str, *args: Any, **kwargs: Any) -> None: ...  # noqa: PYI063
-    @overload
-    def error(__self, __message: Any) -> None: ...  # noqa: PYI063
-    def bind(__self, **kwargs: Any) -> Self: ...
-
-
 class SendOrderMethodSignature(Protocol):
     """Define callable signature for transmitting new order requests."""
 
@@ -199,32 +175,6 @@ class SendOrderMethodSignature(Protocol):
         """
 
 
-class SetLogMethodSignature(Protocol):
-    """Define callable signature for logging messages."""
-
-    def __call__(self, msg: Any, level: LogLevel = LogLevel.INFO, /) -> None:
-        """Transmit logs to the host as a high-performance logging alternative.
-
-        Parameters
-        ----------
-        log : Any
-            The logged object must be serializable to str.
-        level : LogLevel, default=LogLevel.INFO
-            If pass_debug_logs is enabled, all DEBUG level logs are discarded.
-
-        Notes
-        -----
-        - Each process has a fixed ring buffer size for logging.
-        - If the log size exceeds the buffer cell size, it is discarded and the
-        host is notified via BIG_LOG_SIZE.
-        - If the buffer is full and the host cannot keep up, the log is discarded
-         and the host is notified via RING_BUFFER_LOG_STREAM_OVERFLOW.
-        - Timestamps are generated locally rather than by the host, which may
-        introduce minor chronological discrepancies.
-        - Upon successful write, the host is notified via HAVE_LOG.
-        """
-
-
 class DumpMSG(TypedDict):
     timestamp: str
     type: str
@@ -233,10 +183,11 @@ class DumpMSG(TypedDict):
     locals: dict[str, Any]
 
 
-class ProcsData(TypedDict):
-    proc_name: str
+class ThreadData(TypedDict):
+    id: int
+    name: str
     task_id: int
-    proc: Process
+    thread: Thread
 
 
 class RunData(TypedDict):

@@ -1,67 +1,91 @@
 from __future__ import annotations
 
-import os
-from abc import ABC
 from dataclasses import dataclass, field
-from datetime import date
 from typing import final
 
 import numba as nb
-import numpy as np
-from numba import types  # pyright: ignore[reportPrivateImportUsage]
-from numba.experimental import (
-    jitclass,  # pyright: ignore[reportUnknownVariableType, reportPrivateImportUsage]
-)
+from numba import types
+from numba.experimental import jitclass
 
-import imprint._core.constant as c
+import imprint._core.configs as cfg
 from imprint._core.footprint.models import Footprint
 from imprint._core.footprint.models.base import (
     BarsArray,
     BarsHeadersArray,
     ProfileArray,
 )
-from imprint._core.ipc import NodeManager
-from imprint._core.types import StrategyProtocol
+from imprint._core.manager import NodeManager
+
+EV_NO_TRADES: int = 0
+EV_BAR_UPDATE: int = 1 << 0
+EV_BAR_CLOSE: int = 1 << 1
+EV_EXPAND_HEADERS: int = 1 << 2
+EV_EXPAND_PROFILE: int = 1 << 3
+EV_OUT_OF_BOUNDS: int = 1 << 4
 
 
+@final
 @dataclass(slots=True)
-class Base(ABC):
+class FootprintBase:
+    """Shared storage, coordinate buffers, and lifecycle for Footprint."""
+
     manager: NodeManager
-    strategy: StrategyProtocol
 
-    trade_read_time: memoryview = field(init=False)
-    __base_fp_dump_path: str = field(init=False)
-
-    idYmin: memoryview = field(
-        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
-    )
-    idYmax: memoryview = field(
-        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
-    )
     last_side: memoryview = field(
         default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
     )
-    closed_bar: memoryview = field(
+    closed_bar_id: memoryview = field(
         default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
     )
+    update_bar_id: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    profile_min_idy: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    profile_max_idy: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    pending_headers_row: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    pending_expand_price: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    bar_finalized: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    counter_ticks: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    trade_read_idx: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+
     fp: Footprint = field(init=False)
     storage: JitStorage = field(init=False)
 
     def __post_init__(self) -> None:
-        self.trade_read_time = self.manager.mlMetrics.trade_read_time.view.cast(
-            "q"
-        )
         self.fp = Footprint()
         self.storage = JitStorage(
             fp=self.fp.base,
             profile=self.fp.profile,
             headers=self.fp.headers,
-            headers_offset=self.fp.headers_offset,
+            abs_bar_id=self.fp.abs_bar_id,
+            last_bar=self.fp.last_bar,
+            closed_bar_id=self.closed_bar_id,
+            update_bar_id=self.update_bar_id,
+            last_trade_time=self.fp.last_trade_time,
             idYmin=self.idYmin,
             idYmax=self.idYmax,
             last_side=self.last_side,
-            last_bar=self.fp.last_bar,
-            closed_bar=self.closed_bar,
+            profile_base_nprice=self.fp.profile_base_nprice,
+            profile_center=self.fp.profile_center,
+            profile_min_idy=self.profile_min_idy,
+            profile_max_idy=self.profile_max_idy,
+            pending_headers_row=self.pending_headers_row,
+            pending_expand_price=self.pending_expand_price,
+            bar_finalized=self.bar_finalized,
             bar_type=self.fp.con.bar_type,
             bar_close_trigger=self.fp.con.bar_close_trigger,
             bar_count=self.fp.con.bar_count,
@@ -78,92 +102,91 @@ class Base(ABC):
         )
         self.init()
 
-    @final
     def init(self) -> None:
-        cfgCoin = self.manager.cfgCoin
-        self.__base_fp_dump_path = (
-            f"{c.FOOTPRINT_HEADERS_DATA_PATH}/{cfgCoin.symbol.upper()}"
-        )
-
-        self.fp.con.post_init(
-            cfgCoin=self.manager.cfgCoin, cfgFP=self.manager.cfgFootprint
-        )
+        self.fp.con.post_init(cfgCoin=self.coin, cfgFP=self.cfg_fp)
         self.fp.post_init()
+
+        self.fp.base.fill(0)
+        self.fp.profile.fill(0)
+        self.fp.headers.fill(0)
+
+        self.fp.abs_bar_id[0] = 0
+        self.fp.last_bar[0] = 0
+        self.fp.last_trade_time[0] = 0
+        self.closed_bar_id[0] = -1
+        self.update_bar_id[0] = 0
+        self.last_side[0] = 0
+        self.bar_finalized[0] = 0
+        self.pending_headers_row[0] = 0
+        self.pending_expand_price[0] = 0
+        self.counter_ticks[0] = 0
+        self.trade_read_idx[0] = 0
+        self.profile_min_idy[0] = self.fp.profile.shape[1]
+        self.profile_max_idy[0] = 0
+
+        self.storage.fp = self.fp.base
+        self.storage.profile = self.fp.profile
         self.storage.headers = self.fp.headers
-        self.strategy.reset()
+        self.reset_bbox()
 
     def reset(self) -> None:
         self.init()
-        self.reset_bbox()
 
     def reset_bbox(self) -> None:
-        self.idYmin[0], self.idYmax[0] = self.fp.con.bar_height[0], 0
+        self.idYmin[0] = self.fp.con.bar_height[0]
+        self.idYmax[0] = 0
 
-    @final
-    def save_footprint_headers(self) -> None:
-        """Persist footprint headers to disk during backtesting mode."""
-        if self.manager.cfgSetup.is_backtesting:
-            os.makedirs(self.__base_fp_dump_path, exist_ok=True)
+    def expand_headers(self, min_chunk: int = 10_000) -> None:
+        cur_rows: int = self.fp.headers.shape[0]
+        need: int = int(self.pending_headers_row[0]) - cur_rows + 1
+        add: int = max(min_chunk, need + min_chunk)
+        self.fp.headers = self.storage.headers = self.fp.headers.padding(add)
 
-            start_time: str = self.fp.con.to_strftime(
-                self.fp.headers[0, c.BH_OpenTime]
+    def expand_profile(self, min_chunk: int = 5_000) -> None:
+        nPrice: int = int(self.pending_expand_price[0])
+        base: int = int(self.fp.profile_base_nprice[0])
+        scale: int = int(self.fp.con.scale[0])
+        center: int = int(self.fp.profile_center[0])
+        cur_len: int = self.fp.profile.shape[1]
+
+        p_idy: int = (base - nPrice) // scale + center
+        before: int = 0
+        after: int = 0
+        if p_idy < 0:
+            before = max(min_chunk, (-p_idy) + 1_000)
+        elif p_idy >= cur_len:
+            after = max(min_chunk, (p_idy - cur_len) + 1_000)
+
+        if before > 0 or after > 0:
+            self.fp.profile = self.storage.profile = self.fp.profile.padding(
+                before, after
             )
-            end_time: str = self.fp.con.to_strftime(
-                self.fp.headers[
-                    self.fp.last_bar[0] + self.fp.headers_offset[0],
-                    c.BH_CloseTime,
-                ]
-            )
-
-            start_date: date = date.fromisoformat(start_time)
-            end_date: date = date.fromisoformat(end_time)
-
-            paths: list[str] = [
-                p.split(".npy")[0]
-                for p in os.listdir(self.__base_fp_dump_path)
-                if p.endswith(".npy")
-            ]
-            if paths:
-                for p in paths:
-                    file_bar_type, file_start_time, file_end_time = p.split("_")
-                    if int(file_bar_type) == self.fp.con.bar_type[0]:
-                        file_start_date: date = date.fromisoformat(
-                            file_start_time
-                        )
-                        file_end_date: date = date.fromisoformat(file_end_time)
-                        if (
-                            file_start_date
-                            <= start_date
-                            <= end_date
-                            <= file_end_date
-                        ):
-                            return
-                        else:
-                            os.remove(f"{self.__base_fp_dump_path}/{p}.npy")
-
-            headers_save_path: str = (
-                f"{self.__base_fp_dump_path}/"
-                f"{self.fp.con.bar_type[0]}"
-                f"_{start_time}_{end_time}.npy"
-            )
-            np.save(
-                headers_save_path,
-                self.fp.headers[
-                    : self.fp.headers_offset[0] + self.fp.last_bar[0], :
-                ],
-            )
+            if before > 0:
+                self.fp.profile_center[0] = center + before
+                if self.profile_max_idy[0] > self.profile_min_idy[0]:
+                    self.profile_min_idy[0] += before
+                    self.profile_max_idy[0] += before
 
 
 spec = [
     ("fp", types.Array(nb.int64, 3, "C")),
     ("profile", types.Array(nb.int64, 2, "C")),
     ("headers", types.Array(nb.int64, 2, "C")),
-    ("headers_offset", types.MemoryView(nb.int64, 1, "C")),
+    ("abs_bar_id", types.MemoryView(nb.int64, 1, "C")),
+    ("last_bar", types.MemoryView(nb.int64, 1, "C")),
+    ("closed_bar_id", types.MemoryView(nb.int64, 1, "C")),
+    ("update_bar_id", types.MemoryView(nb.int64, 1, "C")),
+    ("last_trade_time", types.MemoryView(nb.int64, 1, "C")),
     ("idYmin", types.MemoryView(nb.int64, 1, "C")),
     ("idYmax", types.MemoryView(nb.int64, 1, "C")),
     ("last_side", types.MemoryView(nb.int64, 1, "C")),
-    ("last_bar", types.MemoryView(nb.int64, 1, "C")),
-    ("closed_bar", types.MemoryView(nb.int64, 1, "C")),
+    ("profile_base_nprice", types.MemoryView(nb.int64, 1, "C")),
+    ("profile_center", types.MemoryView(nb.int64, 1, "C")),
+    ("profile_min_idy", types.MemoryView(nb.int64, 1, "C")),
+    ("profile_max_idy", types.MemoryView(nb.int64, 1, "C")),
+    ("pending_headers_row", types.MemoryView(nb.int64, 1, "C")),
+    ("pending_expand_price", types.MemoryView(nb.int64, 1, "C")),
+    ("bar_finalized", types.MemoryView(nb.int64, 1, "C")),
     ("bar_type", types.MemoryView(nb.int64, 1, "C")),
     ("bar_close_trigger", types.MemoryView(nb.int64, 1, "C")),
     ("bar_count", types.MemoryView(nb.int64, 1, "C")),
@@ -180,21 +203,30 @@ spec = [
 ]
 
 
-@jitclass(spec)  # pyright: ignore[reportCallIssue, reportUntypedClassDecorator]
+@jitclass(spec)
 class JitStorage:
-    """JIT-compiled storage container holding shared memory views and arrays for high-performance execution."""
+    """JIT-compiled container holding shared memory views and arrays."""
 
     def __init__(
         self,
         fp: BarsArray,
         profile: ProfileArray,
         headers: BarsHeadersArray,
-        headers_offset: memoryview,
+        abs_bar_id: memoryview,
+        last_bar: memoryview,
+        closed_bar_id: memoryview,
+        update_bar_id: memoryview,
+        last_trade_time: memoryview,
         idYmin: memoryview,
         idYmax: memoryview,
         last_side: memoryview,
-        last_bar: memoryview,
-        closed_bar: memoryview,
+        profile_base_nprice: memoryview,
+        profile_center: memoryview,
+        profile_min_idy: memoryview,
+        profile_max_idy: memoryview,
+        pending_headers_row: memoryview,
+        pending_expand_price: memoryview,
+        bar_finalized: memoryview,
         bar_type: memoryview,
         bar_close_trigger: memoryview,
         bar_count: memoryview,
@@ -212,12 +244,21 @@ class JitStorage:
         self.fp: BarsArray = fp
         self.profile: ProfileArray = profile
         self.headers: BarsHeadersArray = headers
-        self.headers_offset: memoryview = headers_offset
+        self.abs_bar_id: memoryview = abs_bar_id
+        self.last_bar: memoryview = last_bar
+        self.closed_bar_id: memoryview = closed_bar_id
+        self.update_bar_id: memoryview = update_bar_id
+        self.last_trade_time: memoryview = last_trade_time
         self.idYmin: memoryview = idYmin
         self.idYmax: memoryview = idYmax
         self.last_side: memoryview = last_side
-        self.last_bar: memoryview = last_bar
-        self.closed_bar: memoryview = closed_bar
+        self.profile_base_nprice: memoryview = profile_base_nprice
+        self.profile_center: memoryview = profile_center
+        self.profile_min_idy: memoryview = profile_min_idy
+        self.profile_max_idy: memoryview = profile_max_idy
+        self.pending_headers_row: memoryview = pending_headers_row
+        self.pending_expand_price: memoryview = pending_expand_price
+        self.bar_finalized: memoryview = bar_finalized
         self.bar_type: memoryview = bar_type
         self.bar_close_trigger: memoryview = bar_close_trigger
         self.bar_count: memoryview = bar_count

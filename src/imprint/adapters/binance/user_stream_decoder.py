@@ -4,14 +4,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import override
 
+from loguru import logger
 from msgspec import Raw, Struct
 from websockets import ClientConnection
 
 import imprint._core.constant as c
-from imprint._core.settings import LogLevel
 from imprint._core.utils.base_adapters import (
-    BalanceData,
-    OrderData,
+    Balance,
+    GetOrder,
     UserStreamDecoder,
 )
 from imprint._core.utils.base_rest import RestResponseError
@@ -81,9 +81,7 @@ class BinanceUserStreamDecoder(
         except asyncio.CancelledError:
             pass
         except RestResponseError as e:
-            return self.rest.log(
-                f"Failed to keep listen key: {e}", LogLevel.ERROR
-            )
+            return logger.error(f"Failed to keep listen key: {e}")
 
     @override
     async def on_connection(self, ws: ClientConnection) -> None: ...
@@ -91,7 +89,7 @@ class BinanceUserStreamDecoder(
     @override
     def decode(
         self, raw_data: bytes | memoryview
-    ) -> Iterator[OrderData | BalanceData]:
+    ) -> Iterator[GetOrder | Balance]:
         event: BinanceUserStreamEvent = self.decoder.decode(raw_data)
 
         if isinstance(event, OrderUpdateEvent):
@@ -125,14 +123,15 @@ class BinanceUserStreamDecoder(
             else:
                 client_order_id = 0
 
-            self.order_data.timestamp = data.T or event.E
-            self.order_data.order_param = order_param
-            self.order_data.order_id = data.i
-            self.order_data.client_order_id = client_order_id
-            self.order_data.nPrice = int(float(data.p) * self.price_mult)
-            self.order_data.nQty = int(float(data.q) * self.qty_mult)
-            self.order_data.nCommission = int(float(data.n) * self.scale_mult)
-            yield self.order_data
+            yield GetOrder(
+                timestamp=data.T or event.E,
+                order_param=order_param,
+                order_id=data.i,
+                client_order_id=client_order_id,
+                nPrice=int(float(data.p) * self.price_mult),
+                nQty=int(float(data.q) * self.qty_mult),
+                nCommission=int(float(data.n) * self.scale_mult),
+            )
 
         elif isinstance(event, AccountUpdateEvent):
             for b in event.a.B:
@@ -143,8 +142,9 @@ class BinanceUserStreamDecoder(
                     avail_balance = int(cross_wallet * self.scale_mult)
                     locked_balance = max(0, n_balance - avail_balance)
 
-                    self.balance_data.nBalance = n_balance
-                    self.balance_data.lockedNbalance = locked_balance
-                    self.balance_data.availableNbalance = avail_balance
-                    yield self.balance_data
+                    yield Balance(
+                        nBalance=n_balance,
+                        lockedNbalance=locked_balance,
+                        availableNbalance=avail_balance,
+                    )
                     break

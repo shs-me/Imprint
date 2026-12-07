@@ -11,7 +11,6 @@ import imprint._core.configs as cfg
 import imprint.adapters.binance as bn
 from imprint._boot.base import Base, BoundFactory, EngineNotBuilded, InitFailed
 from imprint._core.footprint import StrategyEngine
-from imprint._core.ipc.memory_layouts import MarketDataStream
 from imprint._core.pipeline.executing import ExecutionEngine
 from imprint._core.utils import (
     ExchangeREST,
@@ -46,8 +45,9 @@ class Adapters(cfg.ValidatedStruct):
     order_encoder: type[OrderEncoder[Any]] = bn.BinanceOrderEncoder
 
 
+@final
 @dataclass(slots=True)
-class Live(Base):
+class LiveEngine(Base):
     """Manage live trading session initialization, exchange connectivity, coin validation, and balance checks.
 
     Parameters
@@ -83,15 +83,6 @@ class Live(Base):
     @override
     def _post_init(self) -> None:
         """Initialize shared memory, prepare coin specifications, and configure live account state."""
-        self._memory_layouts.append(
-            MarketDataStream(
-                cell_size=256,
-                cell_amount=10_000,
-                count_reader=1,
-                cast_to_int64=False,
-            )
-        )
-
         self._other_configs.append([self._connector])
 
         self._prepare_coin_config()
@@ -105,26 +96,20 @@ class Live(Base):
         """Construct setup configurations with live exchange REST, WebSocket, and encoding module paths."""
         _ = self._adapters
         # - - -
-        Base._prepare_setup_config(self)
+        super()._prepare_setup_config()
 
         setup: cfg.Setup = self._setups[0]
-        setup.agg_trades_decoder_module = _.agg_trades_decoder.__module__
-        setup.agg_trades_decoder_class_name = _.agg_trades_decoder.__name__
-        setup.user_stream_decoder_module = _.user_stream_decoder.__module__
-        setup.user_stream_decoder_class_name = _.user_stream_decoder.__name__
-        setup.order_encoder_module = _.order_encoder.__module__
-        setup.order_encoder_class_name = _.order_encoder.__name__
-        setup.exchange_rest_module = _.exchange_rest.__module__
-        setup.exchange_rest_class_name = _.exchange_rest.__name__
+        setup.agg_trades_decoder = _.agg_trades_decoder
+        setup.user_stream_decoder = _.user_stream_decoder
+        setup.order_encoder = _.order_encoder
+        setup.exchange_rest = _.exchange_rest
         setup.is_backtesting = False
 
     def _prepare_coin_config(self) -> None:
         """Fetch and validate tick size and lot size market metadata from exchange REST API."""
         self._coin = cfg.Coin(symbol=self._symbol)
 
-        self._rest = self._adapters.exchange_rest(
-            logger=logger, symbol=self._coin.symbol
-        )
+        self._rest = self._adapters.exchange_rest(symbol=self._coin.symbol)
         self._rest.base_url = self._connector.base_rest_url
 
         self._coin.tick_size = self._rest.tick_size
@@ -175,12 +160,6 @@ class Live(Base):
 
 @final
 @dataclass(slots=True)
-class LiveEngine(Live):  # pyright: ignore[reportUninitializedInstanceVariable]
-    """Concrete live trading engine instance."""
-
-
-@final
-@dataclass(slots=True)
 class LiveBuilder:
     """Fluent builder for configuring and instantiating live trading engines."""
 
@@ -212,7 +191,7 @@ class LiveBuilder:
         BoundFactory
             Factory interface for setting protocol adapter attributes.
         """
-        return BoundFactory(Adapters, self, "_adapters")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(Adapters, self, "_adapters")  # ty: ignore[invalid-explicit-return]
 
     @property
     def connector(self) -> type[cfg.Connector]:
@@ -223,7 +202,7 @@ class LiveBuilder:
         BoundFactory
             Factory interface for setting connector attributes.
         """
-        return BoundFactory(cfg.Connector, self, "_connector")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(cfg.Connector, self, "_connector")  # ty: ignore[invalid-explicit-return]
 
     @property
     def footprint(self) -> type[cfg.Footprint]:
@@ -234,7 +213,7 @@ class LiveBuilder:
         BoundFactory
             Factory interface for setting footprint attributes.
         """
-        return BoundFactory(cfg.Footprint, self, "_footprint")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(cfg.Footprint, self, "_footprint")  # ty: ignore[invalid-explicit-return]
 
     @property
     def risk_management(self) -> type[cfg.RiskManagement]:
@@ -245,7 +224,7 @@ class LiveBuilder:
         BoundFactory
             Factory interface for setting risk management attributes.
         """
-        return BoundFactory(cfg.RiskManagement, self, "_risk_management")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(cfg.RiskManagement, self, "_risk_management")  # ty: ignore[invalid-explicit-return]
 
     def strategy(
         self, algorithm: type[StrategyEngine], execution: type[ExecutionEngine]
@@ -263,7 +242,6 @@ class LiveBuilder:
             _footprint=self._footprint,
             _risk_management=self._risk_management,
             _with_execution=self.with_execution,
-            _pass_debug_logs=self.pass_debug_logs,
             _symbol=self.symbol,
             _leverage=self.leverage,
             _adapters=self._adapters,

@@ -1,17 +1,14 @@
 from dataclasses import dataclass, field
-from multiprocessing.synchronize import Event
 from typing import final
 
 from imprint._core.footprint import SyncWithExecution
-from imprint._core.ipc import NodeManager
+from imprint._core.manager import NodeManager
 
 
 @final
 @dataclass(slots=True)
 class EngineRouter:
     manager: NodeManager
-    engine_event: Event
-    execution_event: Event
 
     is_backtest: bool = field(init=False)
     sync: SyncWithExecution = field(init=False)

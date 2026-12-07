@@ -5,9 +5,9 @@ build-backend = "hatchling.build"
 [project]
 name = "imprint"
 version = "0.2.0-alpha"
-description = "Multiprocess engine for algorithmic footprint (order-flow) strategies: backtesting & live execution"
+description = "Engine for algorithmic footprint (order-flow) strategies: backtesting & live execution"
 readme = "README.md"
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.14,<3.15"
 authors = [
     { name = "Sherali Safaralizoda", email = "shs06main@gmail.com" }
 ]
@@ -16,8 +16,6 @@ keywords = [
     "footprint-chart",
     "order-flow",
     "backtesting",
-    "crypto-trading",
-    "algorithmic-trading",
     "market-microstructure",
 ]
 classifiers = [
@@ -25,38 +23,27 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Financial and Insurance Industry",
     "Topic :: Office/Business :: Financial :: Investment",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
     "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
 ]
-
 dependencies = [
-    "numpy==2.4",
-    "numba==0.66",
-    "msgspec==0.21",
-    "websockets==16.1",
-    "httpx==0.28",
-    "loguru==0.7",
-    "python-dotenv==1.2"
+    "httpx==0.29.0",
+    "loguru==0.8.0",
+    "msgspec==0.23.0",
+    "numba==0.68.1",
+    "numpy==2.5.5",
+    "python-dotenv==1.2.4",
+    "websockets==17.4",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest==9.1",
-    "pytest-cov==7.1",
-    "ruff==0.16",
-    "basedpyright==1.40",
-]
-
-plot = [
-    "plotly==7.0",
-    "kaleido==1.5",
-    "streamlit==1.65",
-]
-
-all = [
-    "imprint[dev,plot]",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty>=1.1.0",
 ]
 
 [project.urls]
@@ -81,20 +68,3 @@ line-length = 80
 ignore = [
      "BLE001"
 ]
-
-[tool.basedpyright]
-pythonVersion = "3.13"
-
-exclude = [
-    "**/.*",
-    "**/__pycache__",
-    "build",
-    "dist",
-    "src/imprint/_vis",
-]
-
-typeCheckingMode = "strict"
-reportAny = false
-reportExplicitAny = false
-reportPrivateUsage = false
-reportUnusedCallResult = false

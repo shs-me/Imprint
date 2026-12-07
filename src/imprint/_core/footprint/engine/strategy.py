@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import final, override
 
@@ -7,17 +10,23 @@ from numpy import int64
 
 import imprint._core.constant as c
 from imprint._core.footprint.models import Footprint
-from imprint._core.ipc import NodeManager
-from imprint._core.types import SetLogMethodSignature, StrategyProtocol
+from imprint._core.types import StrategyProtocol
 
 
 @dataclass(slots=True)
 class SyncWithExecution(ABC):
-    """Coordinates signal emission and synchronization with execution nodes."""
+    """Coordinates signal emission and synchronization with execution."""
 
-    manager: NodeManager
+    base_tp_dev: int
+    base_sl_dev: int
+    safe_lag: int
 
-    trade_time: memoryview = field(init=False)
+    trade_time: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    trade_idx: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
     _signal_id: int = field(default=0, init=False)
     _count_send_signal: int = field(default=0, init=False)
 
@@ -26,23 +35,7 @@ class SyncWithExecution(ABC):
 
     @final
     @property
-    def base_tp_dev(self) -> int:
-        return self.manager.cfgRiskManagement.tp_dev.fixed
-
-    @final
-    @property
-    def base_sl_dev(self) -> int:
-        return self.manager.cfgRiskManagement.sl_dev.fixed
-
-    @final
-    @property
-    def safe_lag(self) -> int:
-        return self.manager.cfgRiskManagement.pass_signal_time
-
-    @final
-    @property
     def signal_id(self) -> int:
-        """Increment and return the next monotonically increasing signal sequence identifier."""
         self._signal_id += 1
         return self._signal_id
 
@@ -57,86 +50,80 @@ class SyncWithExecution(ABC):
         pass_lag: bool,
         tp_dev: int = 0,
         sl_dev: int = 0,
-    ) -> None | int:
-        """Construct and publish a trade execution signal to the signal ring buffer.
-
-        Validates consumer and publisher latency constraints before serializing order
-        parameters into the shared signal stream.
-
-        Returns
-        -------
-        int | None
-            Assigned signal identifier if published successfully, or None if dropped
-            due to safe lag threshold violations.
-        """
-        _ = self.manager.mlSignalStream
-        # - - -
+    ) -> int | None:
         if not pass_lag and (not self.lag_is_safe()):
-            return
+            return None
 
-        if _.ring_buf.lag_not_is_safe():
-            return
-
-        order_param = 0
+        order_param: int = 0
         order_param |= c.OF_LONG if is_long else c.OF_SHORT
         order_param |= c.OF_BUY if is_buy else c.OF_SELL
         order_param |= c.OF_MARKET if is_market else c.OF_LIMIT
         order_param |= c.OF_NEW
 
-        _.set_data(
-            signal_id=self.signal_id,
+        sig_id: int = self.signal_id
+        self.emit_signal(
+            signal_id=sig_id,
             nPrice=int(nPrice),
             timestamp=timestamp,
             order_param=order_param,
             tp_dev=tp_dev if tp_dev else self.base_tp_dev,
             sl_dev=sl_dev if sl_dev else self.base_sl_dev,
+            trade_idx=int(self.trade_idx[0]),
         )
-        self.sync_with_execution()
         self._count_send_signal += 1
-        return self._signal_id
+        return sig_id
 
     @abstractmethod
-    def sync_with_execution(self) -> None:
-        """Synchronize signal stream state with the downstream execution node."""
+    def emit_signal(
+        self,
+        signal_id: int,
+        nPrice: int,
+        timestamp: int,
+        order_param: int,
+        tp_dev: int,
+        sl_dev: int,
+        trade_idx: int,
+    ) -> None:
+        """Publish signal to execution inbox / callback."""
 
     @final
     def lag_is_safe(self) -> bool:
-        """Check whether current analysis elapsed latency is within the safe limit.
-
-        Computes the delta between current wall-clock performance counter and
-        the initial cycle read time recorded in shared memory."""
-        lag: int = round(time.time() * 1000) - self.trade_time[0]
+        lag: int = round(time.time() * 1000) - int(self.trade_time[0])
         return lag < self.safe_lag
+
+
+@final
+@dataclass(slots=True)
+class CallbackSync(SyncWithExecution):
+    """Lightweight sync adapter forwarding signals via callback."""
+
+    on_signal: Callable[[int, int, int, int, int, int, int], None]
+
+    @override
+    def emit_signal(
+        self,
+        signal_id: int,
+        nPrice: int,
+        timestamp: int,
+        order_param: int,
+        tp_dev: int,
+        sl_dev: int,
+        trade_idx: int,
+    ) -> None:
+        self.on_signal(
+            signal_id,
+            nPrice,
+            timestamp,
+            order_param,
+            tp_dev,
+            sl_dev,
+            trade_idx,
+        )
 
 
 @dataclass(slots=True)
 class StrategyEngine(StrategyProtocol, ABC):
-    """Abstract base algorithm router driving footprint processing and signal routing.
-
-    Subclasses implement analytical hooks for order book cluster adjustments,
-    bar completions, and intra-bar updates.
-
-    Attributes
-    ----------
-    is_backtest : bool
-        Flag indicating if the engine is running in backtesting mode.
-    tick_by_tick_analyze : bool
-        Flag indicating whether intra-bar cluster or bar updates are active.
-    atr_period : int
-        Period length for Average True Range smoothing calculations.
-    park_period : int
-        Period length for Parkinson volatility calculations.
-    ma_volume_period : int
-        Period length for moving average volume calculations.
-    ma_count_trade_period : int
-        Period length for moving average trade count calculations.
-    ma_avg_trade_size_period : int
-        Period length for moving average average trade size calculations.
-    big_cluster_vol : memoryview
-        Volume for detecting anomalous volume clusters.
-    fp : Footprint
-        Footprint data model instance containing market microstructure matrices.
-    """
+    """Abstract base algorithm router driving footprint strategy hooks."""
 
     _sync: SyncWithExecution
     is_backtest: bool
@@ -152,7 +139,6 @@ class StrategyEngine(StrategyProtocol, ABC):
     )
 
     fp: Footprint = field(init=False)
-    logger: SetLogMethodSignature = field(init=False)
 
     @final
     def __post_init__(self) -> None:
@@ -161,21 +147,20 @@ class StrategyEngine(StrategyProtocol, ABC):
         else:
             self.tick_by_tick_analyze = False
 
-        self.logger = self._sync.manager.set_log
         self.post_init()
 
     def post_init(self) -> None:
-        """Perform secondary algorithmic state initialization after core setup."""
+        """Perform secondary algorithmic state initialization."""
 
     @override
     def on_bar_update(
         self, idYmin: int, idYmax: int, bar_id: int, last_side: int
     ) -> None:
-        """Handle real-time updates within the active bar timeframe."""
+        """Handle real-time updates within the active bar."""
 
     @override
     def on_bar_close(self, closed_bar_id: int, last_bar_id: int) -> None:
-        """Handle completion and closure of the current time bar."""
+        """Handle completion and closure of the bar."""
 
     @final
     def send_signal(
@@ -189,38 +174,10 @@ class StrategyEngine(StrategyProtocol, ABC):
         sl_dev: int = 0,
         pass_lag: bool = True,
     ) -> int | None:
-        """Convert price grid coordinates into normalized price and route a trading signal.
-
-        Derives bar timestamps based on execution mode (historical trade timestamp
-        in backtest or current epoch time in live mode) before relaying to synchronization.
-
-        Parameters
-        ----------
-        is_market : bool
-            Execution order type flag. If True, market order; if False, limit order.
-        is_long : bool
-            Target position direction flag. If True, position is long; if False, short.
-        is_buy : bool
-            Order trade side flag. If True, order side is buy; if False, sell.
-        idy : int64
-            Price-axis index in the footprint matrix to convert into normalized price.
-        tp_dev : int, default=0
-            Take-profit price deviation in steps. If 0, uses system default.
-        sl_dev : int, default=0
-            Stop-loss price deviation in steps. If 0, uses system default.
-        pass_lag : bool, default=True
-            Flag to bypass publisher analysis lag checks.
-
-        Returns
-        -------
-        int | None
-            Assigned signal identifier if successfully sent, or None if aborted
-            by lag constraints.
-        """
-        timestamp = round(
-            self.fp[self.fp.last_bar[0]].ind.close_time
+        timestamp: int = (
+            self.fp.last_trade_time[0]
             if self.is_backtest
-            else time.time() * 1000
+            else round(time.time() * 1000)
         )
         return self._sync.send_signal(
             nPrice=nPrice,

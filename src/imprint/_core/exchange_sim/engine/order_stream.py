@@ -2,11 +2,11 @@ from abc import ABC
 from dataclasses import dataclass, field
 from typing import final, override
 
+from loguru import logger
 from numba import njit
 
 import imprint._core.constant as c
 from imprint._core.exchange_sim.account import Account
-from imprint._core.settings import StatusCodes as scs
 from imprint._core.utils.base import ExecutedOrdersArray, OrderBookArray
 
 
@@ -80,8 +80,8 @@ class Order(Account, ABC):
         )
 
         if self.obRow[0] >= self.order_book.shape[0]:
-            self.manager.set_proc_sc(scs.ORDER_LIMIT, wait_main_task=True)
-            return
+            logger.warning("EXECUTING | Active orders >= order limit")
+            return self.manager.close_core()
 
         self.order_book[self.obRow[0], c.OB_timestamp] = timestamp
         self.order_book[self.obRow[0], c.OB_orderParam] = order_param

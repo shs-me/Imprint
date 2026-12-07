@@ -10,7 +10,6 @@ from loguru import logger
 import imprint._boot as _iboot
 import imprint._core as _icore
 import imprint._core.constant as c
-import imprint._vis as _ivis
 
 
 def _only_from(pkg: ModuleType) -> Callable[[Any], bool]:
@@ -26,7 +25,7 @@ def _only_from(pkg: ModuleType) -> Callable[[Any], bool]:
 logger.remove()
 logger.add(
     c.API_LOG_PATH,
-    format="{time:YY:MM:DD-HH:mm:ss} | {level} | Imprint | {message}",
+    format="{elapsed} | {time:YY:MM:DD-HH:mm:ss} | {level} | {message}",
     filter=_only_from(_iboot),
     rotation="10 MB",
     colorize=True,
@@ -34,18 +33,8 @@ logger.add(
 )
 logger.add(
     c.CORE_LOG_PATH,
-    format=(
-        "{elapsed} | {extra[time]} | {extra[level]} | {extra[proc_name]} | {message}"
-    ),
+    format=("{elapsed} | {time:YY:MM:DD-HH:mm:ss} | {level} | {message}"),
     filter=_only_from(_icore),
-    rotation="10 MB",
-    colorize=True,
-    enqueue=True,
-)
-logger.add(
-    c.VISUALIZATION_LOG_PATH,
-    format="{time:YY:MM:DD-HH:mm:ss} | {level} | {message}",
-    filter=_only_from(_ivis),
     rotation="10 MB",
     colorize=True,
     enqueue=True,

@@ -11,7 +11,7 @@ def test_validated_struct() -> None:
         val: int
 
     with pytest.raises(ValidationError):
-        CustomValidated(val="invalid-int")  # pyright: ignore[reportArgumentType]
+        CustomValidated(val="invalid-int")  # ty: ignore[invalid-argument-type]
 
     CustomValidated(1)
 

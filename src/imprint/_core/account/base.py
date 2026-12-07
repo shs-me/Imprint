@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from imprint._core.ipc import NodeManager
+from imprint._core.manager import NodeManager
 
 
 @dataclass(slots=True)
