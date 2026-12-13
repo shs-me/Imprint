@@ -4,9 +4,6 @@ from abc import ABC
 from dataclasses import dataclass, field
 from typing import final, override
 
-import imprint._core.constant as c
-from imprint._core.utils.base_adapters import BalanceData, OrderData
-
 INT64: int = 8
 
 
@@ -20,8 +17,8 @@ class Segment:
 
     size: int
 
-    offset: tuple[int, int] = field(default=None, init=False)  # pyright: ignore[reportAssignmentType]
-    view: memoryview = field(default=None, init=False)  # pyright: ignore[reportAssignmentType]
+    offset: tuple[int, int] = field(default=None, init=False)  # pyright: ignore[reportAssignmentType]  # ty: ignore[invalid-assignment]
+    view: memoryview = field(default=None, init=False)  # pyright: ignore[reportAssignmentType]  # ty: ignore[invalid-assignment]
 
 
 @final
@@ -325,43 +322,6 @@ class SignalStream(MemoryLayout):
         self.ring_buf.data_buf[start + 4] = tp_dev
         self.ring_buf.data_buf[start + 5] = sl_dev
         self.ring_buf.set_cell(len_data=6)
-
-
-@final
-@dataclass(slots=True)
-class UserDataStream(MemoryLayout):
-    """Ring buffer for transmitting account data (executed orders and changed balances).
-    In live mode, a custom packing method is used for structures containing exchange-decoded data from adapters.
-    In backtest mode, standard scalar iteration packing is used."""
-
-    ring_buf: RingBuf = field(
-        default_factory=lambda: RingBuf(
-            cell_size=(c.TP_ConstantCount * 8),
-            cell_amount=1000,
-            cast_to_int64=True,
-        ),
-        init=False,
-    )
-
-    def set_data_in_live(self, data: OrderData | BalanceData) -> None:
-        start: int = self.ring_buf.get_cell()
-        if isinstance(data, OrderData):
-            self.ring_buf.data_buf[start + c.TP_timestamp] = data.timestamp
-            self.ring_buf.data_buf[start + c.TP_order_param] = data.order_param
-            self.ring_buf.data_buf[start + c.TP_order_id] = data.order_id
-            self.ring_buf.data_buf[start + c.TP_client_order_id] = (
-                data.client_order_id
-            )
-            self.ring_buf.data_buf[start + c.TP_nPrice] = data.nPrice
-            self.ring_buf.data_buf[start + c.TP_nQty] = data.nQty
-            self.ring_buf.data_buf[start + c.TP_nCommission] = data.nCommission
-            lrd = 7
-        else:
-            self.ring_buf.data_buf[start] = data.nBalance
-            self.ring_buf.data_buf[start + 1] = data.lockedNbalance
-            self.ring_buf.data_buf[start + 2] = data.availableNbalance
-            lrd = 3
-        self.ring_buf.set_cell(len_data=lrd)
 
 
 @final
