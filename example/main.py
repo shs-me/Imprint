@@ -66,7 +66,6 @@ def backtest():
         start_date=gen_date("2026-01-01", True, 1, 2),
         end_date=gen_date("2026-01-07", True, 1, 2),
         with_execution=True,
-        pass_debug_logs=False,
     )
     imp.account(
         leverage=[50],

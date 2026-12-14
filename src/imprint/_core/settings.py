@@ -3,82 +3,14 @@
 from abc import ABC
 from dataclasses import dataclass, field
 from datetime import timedelta
-from enum import CONTINUOUS, UNIQUE, IntEnum, IntFlag, StrEnum, auto, verify
-from typing import final
-
-
-# --- General ---
-@final
-@verify(CONTINUOUS, UNIQUE)
-class LogLevel(IntEnum):
-    """Logging level indices for inter-process communication"""
-
-    INFO = 0
-    DEBUG = auto()
-    SUCCESS = auto()
-    WARNING = auto()
-    ERROR = auto()
-    CRITICAL = auto()
-
-
-@final
-class StatusCodes(IntFlag):
-    """Process and task status flags with string descriptions"""
-
-    label: str  # pyright: ignore[reportUninitializedInstanceVariable]
-
-    def __new__(cls, sc_label: str):
-        """Override flag creation to attach a flag documentation label"""
-
-        value = 1 << len(cls.__members__)
-        obj = int.__new__(cls, value)
-        obj._value_ = value
-        obj.label = sc_label
-        return obj
-
-    RUN = "Run"
-    STOP = "Stop"
-    EXIT = "Exit"
-    TERMINATE = "Terminate"
-    RESET = "Reset and Stop"
-    COMPLETE = "Complete"
-    ERROR = "ERROR more info in 'exc_dump'"
-    GC_COLLECT = "Collect garbage"
-    HAVE_LOG = "Have log"
-    BIG_LOG_SIZE = "Log size too big"
-    RING_BUFFER_LOG_STREAM_OVERFLOW = "LogStream buffer overflow"
-    INVALID_DATA = "Invalid data"
-    DECODE_ERROR = "Decode error, more info in exc dump"
-    ENCODE_ERROR = "Encode error, more info in exc dump"
-    PRICE_OUT_OF_BAR_BOUNDS = (
-        "Price out of bar bounds: (bar_height < ID-Y) or (ID-Y <= 0)"
-    )
-    ANALYSIS_LAG_MORE_SAFE_LAG = "Analysis lag > safe lag limit"
-    BIG_RAW_DATA = "Size/Len raw_data > data_cell_size_in_ring_buffer"
-    BIG_GAP = "Big Gap, gap > buffer capacity"
-    DATA_PREPARED = "Trades data, prepared"
-    LOSS_MORE_LIMIT = "Balance >= max loss limit"
-    QTY_LESS_LIMIT = "Nominal qty <= min order size"
-    ORDER_LIMIT = "Active Orders > order limit"
-
-
-# --- Dispatcher ---
-@final
-class KwgsKeys(StrEnum):
-    """String keys for the main process dictionary"""
-
-    Configs = auto()
-    MemoryLayouts = auto()
-    Segments = auto()
-    MainTools = auto()
-    ShmName = auto()
-    ShmSize = auto()
+from enum import CONTINUOUS, UNIQUE, IntEnum, IntFlag, auto, verify
+from typing import Literal, final
 
 
 # --- Host ---
 @final
 @verify(CONTINUOUS, UNIQUE)
-class ProcsIds(IntEnum):
+class ThreadsIDs(IntEnum):
     """Process indices"""
 
     streaming = 0
@@ -107,7 +39,13 @@ class TimeBar(BarType):  # AccountManager also used
     minutes: int
     seconds: int
 
-    __units = field(
+    __units: tuple[
+        tuple[Literal["d"], Literal[86400000]],
+        tuple[Literal["h"], Literal[3600000]],
+        tuple[Literal["m"], Literal[60000]],
+        tuple[Literal["s"], Literal[1000]],
+        tuple[Literal["ms"], Literal[1]],
+    ] = field(
         default_factory=lambda: (
             ("d", 24 * 3600 * 1000),
             ("h", 3600 * 1000),

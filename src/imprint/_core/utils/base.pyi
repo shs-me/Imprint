@@ -15,7 +15,7 @@ class IndexGenerator:
 
 class T1DArray(np.ndarray):
     @override
-    def __iter__(self) -> Iterator[int64]: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __iter__(self) -> Iterator[int64]: ...  # ty: ignore[incompatible-method-override]
     @overload
     def __getitem__(self, key: T_INDEX, /) -> int64: ...
     @overload
@@ -23,9 +23,9 @@ class T1DArray(np.ndarray):
     @overload
     def __getitem__(self, key: T_MASK, /) -> NDArray[Any]: ...
     @override
-    def __getitem__(self, key: T_1D | T_MASK, /): ...  # pyright: ignore[reportIncompatibleMethodOverride,reportUnknownParameterType]
+    def __getitem__(self, key: T_1D | T_MASK, /): ...  # ty: ignore[incompatible-method-override],reportUnknownParameterType]
     @override
-    def __setitem__(  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __setitem__(  # ty: ignore[incompatible-method-override]
         self,
         key: T_1D | T_MASK,
         value: int | int64 | NDArray[int64] | Sequence[int | int64],
@@ -37,7 +37,7 @@ class ColArray(T1DArray): ...
 
 class T2DArray(T1DArray):
     @override
-    def __iter__(self) -> Iterator[RowArray]: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __iter__(self) -> Iterator[RowArray]: ...  # ty: ignore[incompatible-method-override]
     @overload
     def __getitem__(self, key: T_SLICE, /) -> Self: ...
     @overload
@@ -53,9 +53,9 @@ class T2DArray(T1DArray):
     @overload
     def __getitem__(self, key: tuple[T_SLICE, T_SLICE], /) -> Self: ...
     @override
-    def __getitem__(self, key: T_IDY | tuple[T_IDY, T_IDX] | T_MASK, /): ...  # pyright: ignore[reportIncompatibleMethodOverride,reportUnknownParameterType]
+    def __getitem__(self, key: T_IDY | tuple[T_IDY, T_IDX] | T_MASK, /): ...  # ty: ignore[incompatible-method-override]
     @override
-    def __setitem__(  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __setitem__(
         self,
         key: T_IDY | tuple[T_IDY, T_IDX] | T_MASK,
         value: int | int64 | NDArray[int64] | Sequence[int | int64],

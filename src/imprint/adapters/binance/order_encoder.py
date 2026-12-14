@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import override
 
+from loguru import logger
 from msgspec import Struct
 from websockets import ClientConnection
 
@@ -62,13 +63,13 @@ class BinanceOrderEncoder(OrderEncoder[BinanceFuturesREST]):
             ),
         )
 
-        self.rest.log(
+        logger.info(
             "Sending session.logon for order connection authorization..."
         )
         await ws.send(self.encoder.encode(login_payload), text=True)
 
         response_raw = await ws.recv()
-        self.rest.log(f"Auth response received: {response_raw!r}")
+        logger.info(f"Auth response received: {response_raw!r}")
 
     @override
     def encode_new_order(

@@ -7,21 +7,17 @@ from dataclasses import dataclass, field
 from itertools import zip_longest
 from typing import final, override
 
-from loguru import logger
-
 import imprint._core.configs as cfg
-import imprint._core.constant as c
 from imprint._boot.base import Base, BoundFactory, EngineNotBuilded, InitFailed
 from imprint._core.footprint import StrategyEngine
-from imprint._core.ipc.memory_layouts import MarketDataStream
 from imprint._core.pipeline.executing import ExecutionEngine
 from imprint._core.utils import TradesLoader, TradesLoadError
-from imprint._core.utils.exc_dumper import error_handler
 from imprint.adapters.binance import BinanceAggTradesLoader
 
 
+@final
 @dataclass(slots=True)
-class Backtest(Base):
+class BacktestEngine(Base):
     """Manage backtest simulation setup, historical trade downloads, and visualization serving.
 
     Parameters
@@ -64,10 +60,6 @@ class Backtest(Base):
         self._coins = []
         self._accounts = []
 
-        self._memory_layouts.append(
-            MarketDataStream(count_reader=2 if self._with_execution else 1)
-        )
-
         self._prepare_coin_config()
         self._other_configs.append(self._coins)
 
@@ -75,7 +67,7 @@ class Backtest(Base):
         self._other_configs.append(self._accounts)
 
         try:
-            loader: TradesLoader = self._trades_loader(logger=logger)
+            loader: TradesLoader = self._trades_loader()
             for coin, setup in zip_longest(
                 self._coins, self._setups, fillvalue=None
             ):
@@ -97,7 +89,7 @@ class Backtest(Base):
     @override
     def _prepare_setup_config(self) -> None:
         """Construct setup configurations with historical start and end date boundaries."""
-        Base._prepare_setup_config(self)
+        super()._prepare_setup_config()
 
         for idx, (st, ed) in enumerate(
             zip_longest(self._start_date, self._end_date, fillvalue=None)
@@ -171,85 +163,6 @@ class Backtest(Base):
             if isinstance(slp, cfg.Percent):
                 account.slippage = slp
 
-    @error_handler
-    def run_vis(
-        self, auto_open: bool = False, port_file: str = "streamlit.port"
-    ) -> None:
-        """Launch and manage the Streamlit visualization dashboard process in the background.
-
-        Parameters
-        ----------
-        auto_open : bool, default=False
-            Whether to automatically open the Streamlit URL in the default web browser.
-        port_file : str, default="streamlit.port"
-            Filename for storing the port under the run directory.
-        """
-        if self._init_complete and self._with_execution:
-            import os
-            import socket
-            import subprocess
-            import webbrowser
-
-            os.makedirs(c.RUNS_DIR, exist_ok=True)
-            port_file = f"{c.RUNS_DIR}/{port_file}"
-
-            def is_port_in_use(p: int) -> bool:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                    return s.connect_ex(("127.0.0.1", p)) == 0
-
-            if os.path.exists(port_file):
-                with open(port_file, "r") as f:
-                    port: int = int(f.read().strip())
-
-                server_running: bool = is_port_in_use(port)
-                if server_running:
-                    if auto_open:
-                        webbrowser.open(f"http://localhost:{port}")
-
-                    return logger.info("Streamlit server is already running.")
-
-            import sys
-
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.bind(("127.0.0.1", 0))
-                port = s.getsockname()[1]
-
-            cmd: list[str] = [
-                sys.executable,
-                "-m",
-                "streamlit",
-                "run",
-                "src/imprint/_vis/main.py",
-                "--server.headless=true",
-                f"--server.port={port}",
-            ]
-
-            process = subprocess.Popen(
-                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-
-            import time
-
-            for _ in range(20):
-                if is_port_in_use(port):
-                    break
-
-                time.sleep(0.2)
-
-            with open(port_file, "w") as f:
-                f.write(str(port))
-
-            webbrowser.open(f"http://localhost:{port}")
-            logger.info(
-                f"Streamlit server started in background (PID: {process.pid}, port: {port})."
-            )
-
-
-@final
-@dataclass(slots=True)
-class BacktestEngine(Backtest):  # pyright: ignore[reportUninitializedInstanceVariable]
-    """Concrete backtest execution engine instance."""
-
 
 @final
 @dataclass(slots=True)
@@ -262,7 +175,6 @@ class BacktestBuilder:
     tick_size: list[str]
     lot_size: list[str]
     with_execution: bool
-    pass_debug_logs: bool
     trades_loader: type[TradesLoader] = BinanceAggTradesLoader
 
     _account: cfg.AccountBatch = field(
@@ -287,7 +199,7 @@ class BacktestBuilder:
         BoundFactory
             Factory interface for setting account batch attributes.
         """
-        return BoundFactory(cfg.AccountBatch, self, "_account")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(cfg.AccountBatch, self, "_account")  # ty: ignore[invalid-explicit-return]
 
     @property
     def footprint(self) -> type[cfg.FootprintBatch]:
@@ -298,7 +210,7 @@ class BacktestBuilder:
         BoundFactory
             Factory interface for setting footprint batch attributes.
         """
-        return BoundFactory(cfg.FootprintBatch, self, "_footprint")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(cfg.FootprintBatch, self, "_footprint")  # ty: ignore[invalid-explicit-return]
 
     @property
     def risk_management(self) -> type[cfg.RiskManagementBatch]:
@@ -309,7 +221,7 @@ class BacktestBuilder:
         BoundFactory
             Factory interface for setting risk management batch attributes.
         """
-        return BoundFactory(cfg.RiskManagementBatch, self, "_risk_management")  # pyright: ignore[ reportReturnType]
+        return BoundFactory(cfg.RiskManagementBatch, self, "_risk_management")  # ty: ignore[invalid-explicit-return]
 
     def strategy(
         self,
@@ -336,7 +248,6 @@ class BacktestBuilder:
                 _footprint=self._footprint,
                 _risk_management=self._risk_management,
                 _with_execution=self.with_execution,
-                _pass_debug_logs=self.pass_debug_logs,
                 _symbol=self.symbols,
                 _tick_size=self.tick_size,
                 _lot_size=self.lot_size,

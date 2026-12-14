@@ -49,27 +49,16 @@ class Configuration(ValidatedStruct):
 
 @final
 class Setup(Configuration):
-    """Engine parameter settings and module/class names for user adapters.
-    Although passing class types directly as parameters works, IPC uses dynamic lazy loading
-    based on the adapter module name and class name to prevent circular imports and serialization errors."""
-
+    algorithm: type = type
+    execution: type = type
+    agg_trades_decoder: type = type
+    user_stream_decoder: type = type
+    order_encoder: type = type
+    exchange_rest: type = type
     is_backtesting: bool = True
     with_execution: bool = True
-    pass_debug_logs: bool = False
     backtest_start_date: str = "2026-01-01"
     backtest_end_date: str = "2026-01-01"
-    algorithm_module: str = ""
-    algorithm_class_name: str = ""
-    execution_module: str = ""
-    execution_class_name: str = ""
-    agg_trades_decoder_module: str = ""
-    agg_trades_decoder_class_name: str = ""
-    user_stream_decoder_module: str = ""
-    user_stream_decoder_class_name: str = ""
-    order_encoder_module: str = ""
-    order_encoder_class_name: str = ""
-    exchange_rest_module: str = ""
-    exchange_rest_class_name: str = ""
 
 
 @final
