@@ -21,10 +21,11 @@ PARK_FACTOR: float64 = 1.0 / (4.0 * np.log(2.0))
 @final
 @dataclass(slots=True)
 class Bar:
-    """Represent a single bar and its associated indicators, volume profile, and delta profile."""
+    """Represent a single bar and its indicators, volume & delta profiles."""
 
     _fp: Chart
     cur_bar: int
+    bar_id: int = field(default=0)
 
     ind: Indicators[Bar] = field(init=False)
     vp: VolumeProfile[Bar] = field(init=False)
@@ -36,8 +37,10 @@ class Bar:
         self.dp = DeltaProfile(self)
 
     @property
-    def bar_id(self) -> int | int64:
-        return self._fp.headers_offset[0] + self.cur_bar
+    def has_clusters(self) -> bool:
+        return (int(self._fp.abs_bar_id[0]) - self.bar_id) < int(
+            self._fp.con.bar_count[0]
+        )
 
     def _get_header(self, header: int) -> int64:
         return self._fp.headers[self.bar_id, header]
@@ -61,7 +64,7 @@ class BarLike:
 @final
 @dataclass(slots=True)
 class PriceLike:
-    """Wrap price level identifiers to provide chained access to associated quantity metrics."""
+    """Wrap price level identifiers for chained access to quantity metrics."""
 
     _bar: Bar
 
@@ -84,21 +87,37 @@ class PriceLike:
 
     @property
     def qty(self) -> QtyLike:
+        self._qlike._nPrice = self.n
         return self._qlike[self.y]
 
 
 @final
 @dataclass(slots=True)
 class QtyLike:
-    """Provide volume, delta, bid, and ask quantities at specific price level indices for a bar."""
+    """Provide volume, delta, bid, and ask quantities at price levels."""
 
     _bar: Bar
 
     _idy: int64 = field(default=int64(0), init=False)
+    _nPrice: int64 = field(default=int64(0), init=False)
 
     def __getitem__(self, idy: int64) -> Self:
         self._idy = idy
         return self
+
+    def _global_idy(self) -> int64 | None:
+        fp = self._bar._fp
+        # - - -
+        base: int = fp.profile_base_nprice[0]
+        if base == 0:
+            return None
+
+        p_idy: int64 = (base - self._nPrice) // fp.con.scale[
+            0
+        ] + fp.profile_center[0]
+        if 0 <= p_idy < fp.profile.shape[1]:
+            return p_idy
+        return None
 
     def volume(self, side: Literal[0, 1]) -> int64:
         _ = self._bar
@@ -107,28 +126,32 @@ class QtyLike:
     def delta(self, local: bool = True) -> int64:
         if local:
             return self.ask(local) - self.bid(local)
-        else:
-            return self._bar._fp.profile[1, self._idy]
+
+        p_idy = self._global_idy()
+        if p_idy is None:
+            return int64(0)
+        return self._bar._fp.profile[1, p_idy]
 
     def sum(self, local: bool = True) -> int64:
         if local:
             return self.bid(local) + self.ask(local)
-        else:
-            return self._bar._fp.profile[0, self._idy]
+
+        p_idy = self._global_idy()
+        if p_idy is None:
+            return int64(0)
+        return self._bar._fp.profile[0, p_idy]
 
     def bid(self, local: bool = True) -> int64:
         _ = self._bar
         if local:
             return _._fp.base[_.cur_bar, self._idy, 0]
-        else:
-            return (self.sum(local) - self.delta(local)) // 2
+        return (self.sum(local) - self.delta(local)) // 2
 
     def ask(self, local: bool = True) -> int64:
         _ = self._bar
         if local:
             return _._fp.base[_.cur_bar, self._idy, 1]
-        else:
-            return (self.sum(local) + self.delta(local)) // 2
+        return (self.sum(local) + self.delta(local)) // 2
 
 
 class Headers[Tval]:
@@ -140,11 +163,7 @@ class Headers[Tval]:
     def __get__(self, instance: None, owner: type[BarLike]) -> Self: ...
     @overload
     def __get__(self, instance: BarLike, owner: type[BarLike]) -> Tval: ...
-    def __get__(  # pyright: ignore[reportInconsistentOverload]
-        self,
-        instance: BarLike | None,
-        owner: type[BarLike],
-    ):
+    def __get__(self, instance: BarLike | None, owner: type[BarLike]):
         if instance is None:
             return self
 
@@ -157,14 +176,13 @@ class Headers[Tval]:
                 )
 
             return plike[value]
-        else:
-            return value
+        return value
 
 
 @final
 @dataclass(slots=True)
 class Indicators[T](BarLike):
-    """Exposes technical indicators and statistical metrics for the active bar."""
+    """Exposes technical indicators and statistical metrics for the bar."""
 
     baseNprice: ClassVar[Headers[PriceLike]] = Headers(
         c.BH_BaseNprice, PriceLike
@@ -246,17 +264,17 @@ class VolumeProfile[T](BarLike):
     @property
     def base(self) -> VPArray:
         bar = self._bar.base
-        return bar[:, 0] + bar[:, 1]  # pyright: ignore[reportReturnType]
+        return bar[:, 0] + bar[:, 1]  # ty: ignore[invalid-explicit-return]
 
 
 @final
 @dataclass(slots=True)
 class DeltaProfile[T](BarLike):
-    """Compute delta profile aggregates (bid-ask difference) for the active bar."""
+    """Compute delta profile aggregates for the active bar."""
 
     _bar: Bar
 
     @property
     def base(self) -> DPArray:
         bar = self._bar.base
-        return bar[:, 1] - bar[:, 0]  # pyright: ignore[reportReturnType]
+        return bar[:, 1] - bar[:, 0]  # ty: ignore[invalid-explicit-return]

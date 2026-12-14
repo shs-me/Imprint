@@ -5,12 +5,8 @@ from dataclasses import dataclass, field
 from typing import override
 
 import numba as nb
-from numba import (
-    types,  # pyright: ignore[reportPrivateImportUsage]
-)
-from numba.experimental import (
-    jitclass,  # pyright: ignore[reportUnknownVariableType, reportPrivateImportUsage]
-)
+from numba import types
+from numba.experimental import jitclass
 from numpy import int64
 
 import imprint._core.constant as c
@@ -53,7 +49,7 @@ class MatchingEngine(UserData, ABC):
     def init(self) -> None:
         UserData.init(self)
 
-        cfgAC = self.manager.cfgAccount
+        cfgAC = sho.configs.Account
         self.slippage[0] = cfgAC.slippage.fixed
 
     @override

@@ -1,6 +1,5 @@
 import time
 from dataclasses import dataclass
-from multiprocessing.synchronize import Event, Semaphore
 from typing import override
 
 import imprint._core.constant as c
@@ -9,25 +8,7 @@ from imprint._core.pipeline.executing.base import Base
 
 @dataclass(slots=True)
 class Live(Base):
-    """Executes live trading pipeline steps with multiprocessing synchronization."""
-
-    execution_event: Event
-    wss_sem: Semaphore
-
-    @override
-    def alarm_clock(
-        self,
-        WB_1: memoryview,
-        RB_1: memoryview,
-        WB_2: memoryview,
-        RB_2: memoryview,
-    ) -> None:
-        """Block process on execution_event when ring buffers are drained."""
-
-        if (WB_1[0] == RB_1[0]) and (WB_2[0] == RB_2[0]):
-            self.execution_event.clear()
-            if (WB_1[0] == RB_1[0]) and (WB_2[0] == RB_2[0]):
-                self.execution_event.wait(timeout=0.1)
+    """Executes live trading pipeline steps with threading synchronization."""
 
     @override
     def pre_execute_signal_action(self, time_get_signal: int) -> None:

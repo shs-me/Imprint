@@ -21,10 +21,19 @@ class Chart(ABC):
     headers: BarsHeadersArray = field(
         default_factory=lambda: BarsHeadersArray(10_000), init=False
     )
-    headers_offset: memoryview = field(
+    abs_bar_id: memoryview = field(
         default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
     )
     last_bar: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    last_trade_time: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    profile_base_nprice: memoryview = field(
+        default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
+    )
+    profile_center: memoryview = field(
         default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
     )
 
@@ -68,9 +77,9 @@ class ProfileArray(np.ndarray):
         return obj
 
     def padding(self, before: int, after: int) -> Self:
-        return np.pad(self, pad_width=((before, after), (0, 0))).view(
+        return np.pad(self, pad_width=((0, 0), (before, after))).view(
             ProfileArray
-        )  # pyright: ignore[reportReturnType]
+        )  # ty: ignore[invalid-explicit-return]
 
 
 @final
@@ -93,4 +102,4 @@ class BarsHeadersArray(np.ndarray):
     def padding(self, after: int) -> Self:
         return np.pad(self, pad_width=((0, after), (0, 0))).view(
             BarsHeadersArray
-        )  # pyright: ignore[reportReturnType]
+        )  # ty: ignore[invalid-explicit-return]

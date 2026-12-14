@@ -1,14 +1,13 @@
-import importlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import final
 
-import imprint._core.constant as c
+from loguru import logger
+
+import imprint._core.shared_objects as sho
 from imprint._core.footprint.engine import StrategyEngine
-from imprint._core.footprint.engine.reader import FootprintEngine
-from imprint._core.footprint.engine.strategy import SyncWithExecution
-from imprint._core.ipc import NodeManager
-from imprint._core.settings import StatusCodes as scs
+from imprint._core.footprint.engine.analyze import FootprintEngine
+from imprint._core.settings import ThreadsIDs
 from imprint._core.utils.base import TradesArray
 
 
@@ -16,14 +15,11 @@ from imprint._core.utils.base import TradesArray
 class Base(ABC):
     """Abstract base engine for processing market data ticks and executing strategies."""
 
-    manager: NodeManager
-    sync: SyncWithExecution
-
     engine: FootprintEngine = field(init=False)
     strategy: StrategyEngine = field(init=False)
     engine_complete: memoryview = field(init=False)
 
-    agg_trades: TradesArray = field(
+    trades: TradesArray = field(
         default_factory=lambda: TradesArray(60_000, pow=True), init=False
     )
     at_max_row: int = field(init=False)
@@ -31,100 +27,48 @@ class Base(ABC):
     at_wid: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
-        self.engine_complete = self.manager.mlMetrics.engine_complete.view
-
-        self.at_max_row = self.agg_trades.shape[0]
-        self.init()
-        self.engine = FootprintEngine(
-            manager=self.manager, strategy=self.strategy
+        self.at_max_row = self.trades.shape[0]
+        setup = sho.configs.setup
+        strategy_type: type[StrategyEngine] = setup.algorithm_module
+        self.strategy = strategy_type(is_backtest=setup.is_backtesting)
+        logger.info(
+            f"{self.strategy.__class__.__name__} used as {StrategyEngine.__name__}"
         )
+        self.engine = FootprintEngine(strategy=self.strategy)
         self.strategy.fp = self.engine.fp
-        self.sync.trade_time = self.engine.trade_time
-
-    def init(self) -> None:
-        cfgSetup = self.manager.cfgSetup
-        c_name: str = cfgSetup.algorithm_class_name
-        if not hasattr(self, "strategy") or (
-            self.strategy.__class__.__name__ != c_name
-        ):
-            m_name: str = cfgSetup.algorithm_module
-            strategy_type: type[StrategyEngine] = getattr(
-                importlib.import_module(m_name), c_name
-            )
-            self.strategy = strategy_type(
-                _sync=self.sync, is_backtest=cfgSetup.is_backtesting
-            )
-            self.manager.set_log(
-                f"{self.strategy.__class__.__name__} used as {StrategyEngine.__name__}"
-            )
 
     @final
     def run(self) -> None:
-        """Run the main processing loop for market data ticks and analysis.
-
-        Polls tasks from the process manager, reads incoming trade data from ring buffers,
-        and dispatches updates to the footprint engine.
-        """
-        _ = self.manager.mlMarketDataStream.ring_buf
-        # - - -
+        q_get = sho.shared_objs.engine_q.get
+        dq_task = sho.shared_objs.engine_task_dq
+        host_q_put = sho.shared_objs.host_q.put
         while True:
-            task: int | None = self.manager.get_task_sc()
-            if task:
-                if task & scs.EXIT:
-                    return self.manager.set_proc_sc(
-                        scs.EXIT, wait_main_task=False
-                    )
+            q_get()
+            while dq_task:
+                task = dq_task.popleft()
+                if task is sho.EXIT:
+                    host_q_put((ThreadsIDs.engine, sho.EXIT))
+                    return
 
-                if task & scs.COMPLETE and self.__complete(
-                    _.wid_buf, _.rid_buf
-                ):
+                if task is sho.COMPLETE:
                     self.__final_actions()
-                    self.manager.complete()
                     continue
 
-                if task & scs.RESET:
+                if task is sho.RESET:
                     self.reset()
 
-            if _.wid_buf[0] == _.rid_buf[0]:
-                self.alarm_clock()
+                if task is sho.STOP:
+                    host_q_put((ThreadsIDs.engine, sho.STOP))
+                    sho.shared_objs.run_event.wait()
+                    host_q_put((ThreadsIDs.engine, sho.RUN))
 
-            if _.wid_buf[0] != _.rid_buf[0]:
-                self.set_trade_data(_.get_data())
-
-            while self.at_rid != self.at_wid:
-                nPrice, nQty, timestamp, is_sell = self.agg_trades[
-                    self.at_rid, :
-                ]
-                new_rid = self.at_rid + 1
-                self.at_rid = new_rid if new_rid < self.at_max_row else 0
-
-                self.engine.update_footprint(nPrice, nQty, timestamp, is_sell)
-
-                if self.is_bbox_mode(_.wid_buf, _.rid_buf):
-                    continue
-
-                self.engine.analyze_footprint()
-
-                if self.engine.re_init & c.RIF_session:
-                    self.engine.update_footprint(
-                        nPrice, nQty, timestamp, is_sell
-                    )
-                    if not self.is_bbox_mode(_.wid_buf, _.rid_buf):
-                        self.engine.analyze_footprint()
-
-                self.post_update()
+            self.set_trade_data()
 
     def reset(self) -> None:
-        self.init()
         self.at_rid, self.at_wid = 0, 0
         self.engine.strategy = self.strategy
         self.strategy.fp = self.engine.fp
         self.engine.reset()
-
-    @final
-    def __complete(self, wid: memoryview, rid: memoryview) -> bool:
-        """Verify whether all buffered market data and trades have been fully processed."""
-        return (wid[0] == rid[0]) and (self.at_wid == self.at_rid)
 
     @final
     def __final_actions(self) -> None:
@@ -133,7 +77,7 @@ class Base(ABC):
         self.engine.save_footprint_headers()
         self.post_final_action()
         self.engine_complete[0] = 1
-        self.manager.set_log(
+        logger.info(
             f"Count prepped ticks: {self.engine.counter_ticks} "
             + f"Count signals: {self.strategy._sync._count_send_signal}"
         )
@@ -143,18 +87,5 @@ class Base(ABC):
         """Execute subclass-specific actions upon engine completion."""
 
     @abstractmethod
-    def alarm_clock(self) -> None:
-        """Handle idling or waiting behavior when input buffers are empty."""
-
-    @abstractmethod
-    def set_trade_data(self, raw_data: memoryview) -> None:
-        """Decode and write raw trade data into the internal trade buffers."""
-
-    @final
-    def is_bbox_mode(self, wid: memoryview, rid: memoryview) -> bool:
-        """Determine whether the engine is operating in bounding box (non-tick-by-tick) mode."""
-        return (wid[0] != rid[0]) and self.engine.is_bbox_mode()
-
-    @abstractmethod
-    def post_update(self) -> None:
-        """Perform subclass-specific operations after each trade tick update cycle."""
+    def set_trade_data(self) -> None:
+        """Live: Decode and write raw trade data into the internal trade buffers. Backtest: Pass"""

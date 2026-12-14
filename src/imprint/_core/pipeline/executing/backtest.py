@@ -2,7 +2,10 @@ import time
 from dataclasses import dataclass, field
 from typing import override
 
+from loguru import logger
+
 import imprint._core.constant as c
+import imprint._core.shared_objects as sho
 from imprint._core.exchange_sim import ExchangeSim
 from imprint._core.pipeline.executing.base import Base
 
@@ -17,7 +20,7 @@ class Backtest(Base):
     def __post_init__(self) -> None:
         Base.__post_init__(self)
 
-        self.exchange_sim = ExchangeSim(self.manager)
+        self.exchange_sim = ExchangeSim()
         self.account.nBalance = self.exchange_sim.nBalance
         self.account.lockedNbalance = self.exchange_sim.lockedNbalance
         self.account.availableNbalance = self.exchange_sim.availableNbalance
@@ -30,27 +33,11 @@ class Backtest(Base):
         self.exchange_sim.reset()
 
     @override
-    def alarm_clock(
-        self,
-        WB_1: memoryview,
-        RB_1: memoryview,
-        WB_2: memoryview,
-        RB_2: memoryview,
-    ) -> None:
-        """Advance exchange simulation or yield execution thread based on stream read times."""
-        if self.trade_read_time[0] > self.exchange_sim.trade_read_time[0]:
-            if (WB_1[0] != RB_1[0]) or (WB_2[0] != RB_2[0]):
-                return
-            self.exchange_sim.start(self.trade_read_time[0])
-        else:
-            time.sleep(0.001)
-
-    @override
     def pre_execute_signal_action(self, time_get_signal: int) -> None:
         """Advance exchange simulation up to the signal timestamp and drain user data buffers."""
         while self.exchange_sim.trade_read_time[0] != time_get_signal:
             self.exchange_sim.start(time_get_signal)
-            self._check_user_data_buf()
+            self._handle_user_data()
 
         self.readed_timestamp: int = self.exchange_sim.trade_read_time[0]
 
@@ -71,7 +58,7 @@ class Backtest(Base):
         self.exchange_sim.lock_balance(nPrice, nQty, order_param)
 
     @override
-    def preppare_user_data(self, user_data_raw_buf: memoryview) -> None:
+    def preppare_user_data(self, user_data: sho.Balance | sho.GetOrder) -> None:
         """Process raw user data payloads, updating order history and triggering callbacks."""
         timestamp: int = user_data_raw_buf[c.TP_timestamp]
         order_param: int = user_data_raw_buf[c.TP_order_param]
@@ -121,7 +108,7 @@ class Backtest(Base):
             self._check_user_data_buf()
 
         _.final_action()
-        self.manager.set_log(
+        logger.info(
             f"Balance: {_.nBalance[0] / _.scale_mult[0]} \n"
             + f"Locked Balance: {_.lockedNbalance[0] / _.scale_mult[0]} \n"
             + f"Unrealized PNL: {_.unrealizedNpnl[0] / _.scale_mult[0]} \n"

@@ -54,13 +54,13 @@ class Manager(Position, ABC):
     def init(self) -> None:
         Position.init(self)
 
-        cfgAC = self.manager.cfgAccount
+        cfgAC = sho.configs.Account
         self.latency[0] = cfgAC.latency_ms
 
-        cfgRM = self.manager.cfgRiskManagement
+        cfgRM = sho.configs.RiskManagement
         self.timeframe[0] = cfgRM.equity_agg_time.tf_ms
 
-        cfgSetup = self.manager.cfgSetup
+        cfgSetup = sho.configs.Setup
         start_dt: datetime = datetime.fromisoformat(
             cfgSetup.backtest_start_date
         )

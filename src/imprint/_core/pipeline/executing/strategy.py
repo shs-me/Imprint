@@ -3,11 +3,7 @@ from dataclasses import dataclass
 from typing import final, override
 
 from imprint._core.account import Account
-from imprint._core.types import (
-    ExecutionProtocol,
-    SendOrderMethodSignature,
-    SetLogMethodSignature,
-)
+from imprint._core.types import ExecutionProtocol, SendOrderMethodSignature
 
 
 @dataclass(slots=True)
@@ -21,7 +17,6 @@ class ExecutionEngine(ExecutionProtocol, ABC):
     count_open_positions: memoryview
     account: Account
     send_order: SendOrderMethodSignature
-    logger: SetLogMethodSignature
 
     @final
     def __post_init__(self) -> None:

@@ -8,6 +8,7 @@ import numpy as np
 from numba import njit
 
 import imprint._core.constant as c
+import imprint._core.shared_objects as sho
 from imprint._core.account.base import Base
 from imprint._core.types import RunData
 from imprint._core.utils.base import OrdersHistoryArray
@@ -54,15 +55,15 @@ class Account(Base, ABC):
 
     @override
     def init(self) -> None:
-        Base.init(self)
+        super().init()
 
-        cfgAC = self.manager.cfgAccount
+        cfgAC = sho.configs.account
         self.takerNcommission[0] = cfgAC.taker_commission.fixed
         self.makerNcommission[0] = cfgAC.maker_commission.fixed
 
     @override
     def reset(self) -> None:
-        Base.reset(self)
+        super().reset()
 
         self.orders_history.fill(0)
         self.ohWid[0], self.count_trade_close[0] = 0, 0
@@ -162,25 +163,25 @@ class Account(Base, ABC):
     @final
     def save_orders_history(self) -> None:
         """Flush active non-zero order history logs to disk via NumPy binary format."""
-        idx = self.manager._config_idx - 1
+        idx = sho.configs._configs_idx - 1
         os.makedirs(c.RUNS_DIR, exist_ok=True)
         orders_path = f"{c.RUNS_DIR}/orders_{idx}.npy"
         np.save(orders_path, self.orders_history[: self.ohWid[0], :])
 
     def save_manifest(self) -> None:
-        idx = self.manager._config_idx - 1
+        idx = sho.configs._configs_idx - 1
         if idx == 0:
             manifest: list[RunData] = []
         else:
             try:
                 with open(c.RUNS_MANIFEST_PATH, "r", encoding="utf-8") as f:
                     manifest = json.load(f)
-            except (FileNotFoundError, json.JSONDecodeError):
+            except FileNotFoundError, json.JSONDecodeError:
                 manifest = []
 
-        cfgCoin = self.manager.cfgCoin
-        cfgSetup = self.manager.cfgSetup
-        cfgRM = self.manager.cfgRiskManagement
+        cfgCoin = sho.configs.coin
+        cfgSetup = sho.configs.setup
+        cfgRM = sho.configs.risk_management
         run_meta: RunData = {
             "id": idx,
             "symbol": cfgCoin.symbol,

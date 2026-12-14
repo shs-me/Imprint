@@ -1,15 +1,15 @@
 import asyncio
-import importlib
 from asyncio import Task
 from dataclasses import dataclass, field
-from multiprocessing.synchronize import Event, Semaphore
 from typing import final
 
-from imprint._core.ipc.manager import NodeManager
-from imprint._core.pipeline.streaming.live.market_data import MarketData
-from imprint._core.pipeline.streaming.live.order import Order
-from imprint._core.pipeline.streaming.live.user_data import UserData
-from imprint._core.settings import StatusCodes as scs
+from loguru import logger
+
+import imprint._core.shared_objects as sho
+from imprint._core.pipeline.streaming.live.market_data import MarketDataStream
+from imprint._core.pipeline.streaming.live.order import OrderStream
+from imprint._core.pipeline.streaming.live.user_data import UserDataStream
+from imprint._core.settings import ThreadsIDs
 from imprint._core.utils.base_adapters import ExchangeREST
 
 
@@ -20,17 +20,6 @@ class Controller:
 
     Coordinates the market data stream, user data stream, order execution stream,
     and REST client interactions based on process signals and configuration setups.
-
-    Parameters
-    ----------
-    manager : NodeManager
-        Process-level node manager coordinating inter-process communication and state.
-    engine_event : Event
-        Multiprocessing event signaling engine state transitions to market data stream.
-    execution_event : Event
-        Multiprocessing event signaling execution readiness to user data stream.
-    wss_sem : Semaphore
-        Multiprocessing semaphore controlling WebSocket send rate or concurrency.
 
     Attributes
     ----------
@@ -44,45 +33,26 @@ class Controller:
         REST client instance initialized for exchange-specific HTTP requests.
     """
 
-    manager: NodeManager
-    engine_event: Event
-    execution_event: Event
-    wss_sem: Semaphore
-
-    market_data_stream: MarketData = field(init=False)
-    user_data_stream: UserData = field(init=False)
-    order_stream: Order = field(init=False)
-
     rest: ExchangeREST = field(init=False)
+    market_data_stream: MarketDataStream = field(init=False)
+    user_data_stream: UserDataStream = field(init=False)
+    order_stream: OrderStream = field(init=False)
 
     def __post_init__(self) -> None:
         """Initialize streaming modules, REST client, and configuration bindings."""
-        m_name: str = self.manager.cfgSetup.exchange_rest_module
-        c_name: str = self.manager.cfgSetup.exchange_rest_class_name
-        rest_type: type[ExchangeREST] = getattr(
-            importlib.import_module(m_name), c_name
-        )
-        self.manager.set_log(
-            f"{rest_type.__name__} used as {ExchangeREST.__name__}"
-        )
+        rest_type: type[ExchangeREST] = sho.configs.setup.exchange_rest
+        logger.info(f"{rest_type.__name__} used as {ExchangeREST.__name__}")
 
-        cfgConnector = self.manager.cfgConnector
-        self.rest = rest_type(
-            logger=self.manager.set_log,
-            symbol=self.manager.cfgCoin.symbol,
-        )
+        cfgConnector = sho.configs.connector
+        self.rest = rest_type(symbol=sho.configs.coin.symbol)
         self.rest.base_url = cfgConnector.base_rest_url
 
         uri = cfgConnector.market_data_stream_url
-        self.market_data_stream = MarketData(
-            self.manager, self.rest, uri, self.engine_event
-        )
+        self.market_data_stream = MarketDataStream(self.rest, uri)
         uri = cfgConnector.user_data_stream_url
-        self.user_data_stream = UserData(
-            self.manager, self.rest, uri, self.execution_event
-        )
+        self.user_data_stream = UserDataStream(self.rest, uri)
         uri = cfgConnector.order_stream_url
-        self.order_stream = Order(self.manager, self.rest, uri, self.wss_sem)
+        self.order_stream = OrderStream(self.rest, uri)
 
     async def run_supervisor(self, streams: list[Task[None]]) -> None:
         """Monitor active stream tasks and process control exit or completion signals.
@@ -92,18 +62,29 @@ class Controller:
         streams : list[Task[None]]
             Active asynchronous tasks corresponding to running data streams.
         """
+        host_q_put = sho.shared_objs.host_q.put
+        q_get = sho.shared_objs.stream_q.get
+        task_dq = sho.shared_objs.stream_task_dq
+        #  - - -
         while True:
-            task: int | None = self.manager.get_task_sc()
-            if task:
-                if task & scs.EXIT:
-                    return self.manager.set_proc_sc(
-                        scs.EXIT, wait_main_task=False
-                    )
+            q_get()
+            while task_dq:
+                task = task_dq.popleft()
+                if task is sho.EXIT:
+                    host_q_put((ThreadsIDs.streaming, sho.EXIT))
+                    return
 
-                if task & scs.COMPLETE:
-                    return self.manager.set_proc_sc(
-                        scs.COMPLETE, wait_main_task=False
-                    )
+                if task is sho.COMPLETE:
+                    host_q_put((ThreadsIDs.streaming, sho.COMPLETE))
+                    return
+
+                if task is sho.RESET:
+                    ...
+
+                if task is sho.STOP:
+                    host_q_put((ThreadsIDs.executing, sho.STOP))
+                    sho.shared_objs.run_event.wait()
+                    host_q_put((ThreadsIDs.executing, sho.RUN))
 
             for stream in streams:
                 if stream.done():
@@ -117,7 +98,7 @@ class Controller:
             streams: list[Task[None]] = [
                 tg.create_task(self.market_data_stream.run())
             ]
-            if self.manager.cfgSetup.with_execution:
+            if sho.configs.setup.with_execution:
                 streams.append(tg.create_task(self.user_data_stream.run()))
                 streams.append(tg.create_task(self.order_stream.run()))
 

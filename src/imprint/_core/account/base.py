@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from imprint._core.ipc import NodeManager
+import imprint._core.shared_objects as sho
 
 
 @dataclass(slots=True)
@@ -38,8 +38,6 @@ class Base:
     dynamicNbalance : memoryview
         Shared memory buffer view holding current equity/dynamic balance as int64.
     """
-
-    manager: NodeManager
 
     price_prec: memoryview = field(
         default_factory=lambda: memoryview(bytearray(8)).cast("q"), init=False
@@ -86,13 +84,13 @@ class Base:
         self.init()
 
     def init(self) -> None:
-        cfgCoin = self.manager.cfgCoin
+        cfgCoin = sho.configs.coin
         self.price_prec[0] = cfgCoin.price_prec
         self.qty_prec[0] = cfgCoin.qty_prec
         self.price_mult[0] = cfgCoin.price_mult
         self.qty_mult[0] = cfgCoin.qty_mult
 
-        cfgAC = self.manager.cfgAccount
+        cfgAC = sho.configs.account
         self.scale_prec[0] = cfgAC.scale_prec
         self.scale_mult[0] = cfgAC.scale_mult
         self.leverage[0] = cfgAC.leverage

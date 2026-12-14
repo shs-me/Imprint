@@ -1,6 +1,5 @@
 """Market data streaming module for backtesting pipeline."""
 
-import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import final
@@ -10,9 +9,9 @@ from numpy import int64
 from numpy.lib.npyio import NpzFile
 from numpy.typing import NDArray
 
+import imprint._core.shared_objects as sho
 from imprint._core.constant import TRADES_DATA_PATH
-from imprint._core.ipc import NodeManager
-from imprint._core.settings import StatusCodes as scs
+from imprint._core.settings import ThreadsIDs
 
 
 @final
@@ -36,8 +35,6 @@ class MarketDataStream:
         Total number of trade rows in the active ``data`` partition.
     """
 
-    manager: NodeManager
-
     data_paths: list[str] = field(init=False)
     dataz: NpzFile = field(init=False)
     data: NDArray[int64] = field(init=False)
@@ -56,45 +53,40 @@ class MarketDataStream:
 
     @property
     def symbol(self) -> str:
-        return self.manager.cfgCoin.symbol
+        return sho.configs.coin.symbol
 
     def run(self) -> None:
         """Execute the streaming loop, dispatching historical trades sequentially to the backtest buffer."""
-        _ = self.manager.mlMarketDataStream
-        # - - -
+        host_q_put = sho.shared_objs.host_q.put
+        q_get = sho.shared_objs.stream_q.get
+        task_dq = sho.shared_objs.stream_task_dq
         while True:
-            task: int | None = self.manager.get_task_sc()
-            if task:
-                if task & scs.EXIT:
-                    return self.manager.set_proc_sc(
-                        scs.EXIT, wait_main_task=False
-                    )
+            q_get()
+            while task_dq:
+                task = task_dq.popleft()
+                if task is sho.EXIT:
+                    host_q_put((ThreadsIDs.streaming, sho.EXIT))
+                    return
 
-                if task & scs.COMPLETE and self.complete():
-                    self.manager.complete()
-                    continue
+                if task is sho.COMPLETE:
+                    host_q_put((ThreadsIDs.streaming, sho.COMPLETE))
+                    return
 
-                if task & scs.RESET:
-                    self.reset()
+                if task is sho.RESET:
+                    ...
+
+                if task is sho.STOP:
+                    host_q_put((ThreadsIDs.streaming, sho.STOP))
+                    sho.shared_objs.run_event.wait()
+                    host_q_put((ThreadsIDs.streaming, sho.RUN))
 
             if self.read_row >= self.max_data_row:
                 if self.complete():
-                    self.manager.set_proc_sc(
-                        code=scs.DATA_PREPARED, wait_main_task=True
-                    )
+                    host_q_put((ThreadsIDs.streaming, sho.DATA_PREPARED))
                     continue
                 else:
                     self.change_data()
             else:
-                while _.ring_buf.lag_not_is_safe():
-                    time.sleep(0.01)
-
-                _.set_data_in_backtest(
-                    nPrice=self.data[self.read_row, 0],
-                    nQty=self.data[self.read_row, 1],
-                    timestamp=self.data[self.read_row, 2],
-                    is_sell=self.data[self.read_row, 3],
-                )
                 self.read_row += 1
 
     def reset(self) -> None:
@@ -121,11 +113,9 @@ class MarketDataStream:
             [date.fromisoformat(d) for d in dates_str.split(",")[:-1]]
         )
         start_date: date = date.fromisoformat(
-            self.manager.cfgSetup.backtest_start_date
+            sho.configs.setup.backtest_start_date
         )
-        end_date: date = date.fromisoformat(
-            self.manager.cfgSetup.backtest_end_date
-        )
+        end_date: date = date.fromisoformat(sho.configs.setup.backtest_end_date)
         need_dates: list[date] = [
             d for d in dates if (start_date <= d <= end_date)
         ]

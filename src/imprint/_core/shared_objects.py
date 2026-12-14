@@ -71,7 +71,7 @@ class Configs:
     setup: cfg.Setup = field(init=False)
     account: cfg.Account = field(init=False)
     connector: cfg.Connector = field(init=False)
-    riskManagement: cfg.RiskManagement = field(init=False)
+    risk_management: cfg.RiskManagement = field(init=False)
     coin: cfg.Coin = field(init=False)
     footprint: cfg.Footprint = field(init=False)
 

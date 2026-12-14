@@ -1,14 +1,14 @@
-import importlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import final
 
+from loguru import logger
+
 import imprint._core.constant as c
+import imprint._core.shared_objects as sho
 from imprint._core.account import Account
-from imprint._core.ipc import NodeManager
 from imprint._core.pipeline.executing.strategy import ExecutionEngine
-from imprint._core.settings import PositionFSM
-from imprint._core.settings import StatusCodes as scs
+from imprint._core.settings import PositionFSM, ThreadsIDs
 from imprint._core.types import ExecutionProtocol
 
 
@@ -16,11 +16,8 @@ from imprint._core.types import ExecutionProtocol
 class Base(ABC):
     """Executes pipeline steps, managing node signals, user data buffers, and order flows."""
 
-    manager: NodeManager
-
     strategy: ExecutionProtocol = field(init=False)
     trade_read_time: memoryview = field(init=False)
-    __engine_complete: memoryview = field(init=False)
     account: Account = field(init=False)
 
     readed_timestamp: int = field(default=0, init=False)
@@ -29,81 +26,59 @@ class Base(ABC):
     )
 
     def __post_init__(self) -> None:
-        cfgMetrics = self.manager.mlMetrics
-        self.trade_read_time = cfgMetrics.trade_read_time.view.cast("q")
-        self.__engine_complete = cfgMetrics.engine_complete.view
-
-        self.account = Account(self.manager)
-        self.init()
-
-    def init(self) -> None:
-        cfgSetup = self.manager.cfgSetup
-        c_name: str = cfgSetup.execution_class_name
-        if not hasattr(self, "strategy") or (
-            self.strategy.__class__.__name__ != c_name
-        ):
-            m_name: str = cfgSetup.execution_module
-            strategy_type: type[ExecutionEngine] = getattr(
-                importlib.import_module(m_name), c_name
-            )
-            self.strategy = strategy_type(
-                is_backtesting=cfgSetup.is_backtesting,
-                count_open_positions=self.count_open_positions,
-                account=self.account,
-                send_order=self.send_order,
-                logger=self.manager.set_log,
-            )
-            self.manager.set_log(
-                f"{self.strategy.__class__.__name__} used as {ExecutionEngine.__name__}"
-            )
+        self.account = Account()
+        strategy_type: type[ExecutionEngine] = sho.configs.setup.execution
+        self.strategy = strategy_type(
+            is_backtesting=sho.configs.setup.is_backtesting,
+            count_open_positions=self.count_open_positions,
+            account=self.account,
+            send_order=self.send_order,
+        )
+        logger.info(
+            f"{self.strategy.__class__.__name__} used as {ExecutionEngine.__name__}"
+        )
 
     @final
     def run(self) -> None:
-        """Execute the main processing loop handling tasks, signals, and user data."""
-        u = self.manager.mlUserDataStream.ring_buf
-        s = self.manager.mlSignalStream.ring_buf
-        # - - -
+        host_q_put = sho.shared_objs.host_q.put
+        q_get = sho.shared_objs.exec_q.get
+        task_dq = sho.shared_objs.exec_task_dq
+        signal_dq = sho.shared_objs.exec_signal_dq
+        user_data_dq = sho.shared_objs.exec_user_data_dq
         while True:
-            task: int | None = self.manager.get_task_sc()
-            if task:
-                if task & scs.EXIT:
-                    return self.manager.set_proc_sc(
-                        scs.EXIT, wait_main_task=False
-                    )
+            q_get()
+            while task_dq:
+                task = task_dq.popleft()
+                if task is sho.EXIT:
+                    host_q_put((ThreadsIDs.executing, sho.EXIT))
+                    return
 
-                if task & scs.COMPLETE and self.__complete():
+                if task is sho.COMPLETE:
                     self.__final_actions()
-                    self.manager.complete()
                     continue
 
-                if task & scs.RESET:
+                if task is sho.RESET:
                     self.reset()
 
-            if self.__engine_complete[0] == 0:
-                self.alarm_clock(s.wid_buf, s.rid_buf, u.wid_buf, u.rid_buf)
+                if task is sho.STOP:
+                    host_q_put((ThreadsIDs.executing, sho.STOP))
+                    sho.shared_objs.run_event.wait()
+                    host_q_put((ThreadsIDs.executing, sho.RUN))
 
-            if s.wid_buf[0] != s.rid_buf[0]:
-                self.__check_signal_buf()
-            elif u.wid_buf[0] != u.rid_buf[0]:
-                self._check_user_data_buf()
+            while signal_dq:
+                self.__handle_signal(signal_dq.popleft())
+
+            while user_data_dq:
+                self._handle_user_data()
 
     def reset(self) -> None:
-        self.init()
         self.readed_timestamp, self.count_open_positions[0] = 0, 0
         self.account.reset()
         self.strategy.reset()
 
     @final
     def __complete(self) -> bool:
-        """Check whether execution engine is complete and ring buffers are fully drained."""
-        u = self.manager.mlUserDataStream.ring_buf
-        s = self.manager.mlSignalStream.ring_buf
-        # - - -
-        return (
-            (self.__engine_complete[0] == 1)
-            and (s.wid_buf[0] == s.rid_buf[0])
-            and (u.wid_buf[0] == u.rid_buf[0])
-        )
+        return (self.__engine_complete[0] == 1) and self.exec_q.empty()
 
     @final
     def __final_actions(self) -> None:
@@ -114,81 +89,65 @@ class Base(ABC):
     def post_final_action(self) -> None:
         """Execute subclass-specific actions upon pipeline completion."""
 
-    @abstractmethod
-    def alarm_clock(
-        self,
-        WB_1: memoryview,
-        RB_1: memoryview,
-        WB_2: memoryview,
-        RB_2: memoryview,
-    ) -> None:
-        """Handle timeout or periodic alarm events using ring buffer pointers.
-
-        WB/RB_1: SignalStream pointers
-        WB/RB_2: UserDataStream pointers"""
-
     @final
-    def __check_signal_buf(
-        self,
-    ) -> None:
-        """Read and process incoming trading signals from the signal ring buffer."""
-        signal_id, nPrice, timestamp, order_param, tp_dev, sl_dev = (
-            self.manager.mlSignalStream.ring_buf.get_data()
-        )
-        self._check_user_data_buf()
-        self.pre_execute_signal_action(timestamp)
-        self._check_user_data_buf()
+    def __handle_signal(self, signal: sho.Signal) -> None:
+        self._handle_user_data()
+        self.pre_execute_signal_action(signal.timestamp)
+        self._handle_user_data()
         if self.account.lossNbalanceSafeLimit:
             if self.account.lockedNbalanceSafeLimit:
                 if (
                     nominalNqty := self.account.nominalEntryNqtyWithLeverage
                 ) is not None:
                     if (
-                        (timestamp + self.account.time_for_expired_signal)
+                        (
+                            signal.timestamp
+                            + self.account.time_for_expired_signal
+                        )
                         <= self.readed_timestamp
-                    ) or self.account.is_averaging(order_param):
+                    ) or self.account.is_averaging(signal.order_param):
                         return
 
                     nQty: int = self.account.entryNqtyWithLeverage(
-                        nPrice, nominalNqty
+                        signal.nPrice, nominalNqty
                     )
                     self.strategy.on_signal(
-                        signal_id=signal_id,
-                        time_get_signal=timestamp,
-                        order_param=order_param,
-                        nPrice=nPrice,
+                        signal_id=signal.id,
+                        time_get_signal=signal.timestamp,
+                        order_param=signal.order_param,
+                        nPrice=signal.nPrice,
                         nQty=nQty,
-                        tp_dev=tp_dev,
-                        sl_dev=sl_dev,
+                        tp_dev=signal.tp_dev,
+                        sl_dev=signal.sl_dev,
                     )
-
                 else:
-                    self.manager.set_proc_sc(
-                        code=scs.QTY_LESS_LIMIT, wait_main_task=True
+                    logger.warning(
+                        "EXECUTING | Nominal quantity <= minimal order size"
+                    )
+                    sho.shared_objs.host_q.put(
+                        (ThreadsIDs.executing, sho.CLOSE_CORE)
                     )
             else:
                 pass
         else:
             self.post_final_action()
-            self.manager.set_proc_sc(
-                code=scs.LOSS_MORE_LIMIT, wait_main_task=True
-            )
+            logger.warning("EXECUTING | Balance >= max loss limit")
+            sho.shared_objs.host_q.put((ThreadsIDs.executing, sho.CLOSE_CORE))
 
     @abstractmethod
     def pre_execute_signal_action(self, time_get_signal: int) -> None:
         """Execute subclass-specific logic prior to signal processing."""
 
     @final
-    def _check_user_data_buf(self) -> None:
-        """Drain and process all available items in the user data ring buffer."""
-        _ = self.manager.mlUserDataStream.ring_buf
-        # - - -
-        while _.wid_buf[0] != _.rid_buf[0]:
-            self.preppare_user_data(_.get_data())
+    def _handle_user_data(self) -> None:
+        dq = sho.shared_objs.exec_user_data_dq
+        while dq:
+            self.preppare_user_data(dq.popleft())
 
     @abstractmethod
-    def preppare_user_data(self, user_data_raw_buf: memoryview) -> None:
-        """Process a raw user data buffer retrieved from the ring buffer."""
+    def preppare_user_data(
+        self, user_data: sho.Balance | sho.GetOrder
+    ) -> None: ...
 
     @final
     def on_order_update(
@@ -266,12 +225,14 @@ class Base(ABC):
         nQty: int,
     ) -> None:
         """Publish a new order instruction to the order stream."""
-        self.manager.mlOrderStream.set_data(
-            timestamp=timestamp,
-            order_param=order_param,
-            client_order_id=client_order_id,
-            nPrice=nPrice,
-            nQty=nQty,
+        sho.shared_objs.exec_order_dq.append(
+            sho.PutOrder(
+                timestamp=timestamp,
+                param=order_param,
+                client_id=client_order_id,
+                nPrice=nPrice,
+                nQty=nQty,
+            )
         )
 
         if order_param & c.OF_NEW:

@@ -92,8 +92,8 @@ class Base(MatchingEngine):
 
 
 spec = [  # pyright: ignore[reportUnknownVariableType]
-    ("matching_engine", JitMatchingEngine.class_type.instance_type),  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
-    ("position", JitPosition.class_type.instance_type),  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
+    ("matching_engine", JitMatchingEngine.class_type.instance_type),  # ty: ignore[missing-attribute]
+    ("position", JitPosition.class_type.instance_type),  # ty: ignore[missing-attribute]
     ("availableNbalance", types.MemoryView(nb.int64, 1, "C")),
     ("dynamicNbalance", types.MemoryView(nb.int64, 1, "C")),
     ("trade_read_time", types.MemoryView(nb.int64, 1, "C")),

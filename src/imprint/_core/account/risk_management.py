@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import final, override
 
 import imprint._core.constant as c
+import imprint._core.shared_objects as sho
 from imprint._core.account.base import Base
 
 
@@ -34,10 +35,10 @@ class RiskManagement(Base, ABC):
     def init(self) -> None:
         Base.init(self)
 
-        cfgAC = self.manager.cfgAccount
+        cfgAC = sho.configs.account
         self.__min_order_size = round(cfgAC.min_order_size * self.scale_mult[0])
 
-        cfgRM = self.manager.cfgRiskManagement
+        cfgRM = sho.configs.risk_management
         self.__entry_qty = cfgRM.entry_qty.fixed
         self.__max_lock_balance = cfgRM.max_lock_balance.fixed
         self.__max_loss_balance = cfgRM.max_loss_balance.fixed
